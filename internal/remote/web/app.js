@@ -140,8 +140,9 @@ async function loadThemes() {
     const r = await fetch('/themes.json');
     if (r.ok) S.themes = cleanThemes(await r.json());
   } catch { S.themes = []; }
-  let pref, seen, slide, push;
-  try { [pref, seen, slide, push] = await Promise.all([store.getPref('theme'), store.getPref('chrome'), store.getPref('slide'), store.getPref('push')]); } catch { /* defaults */ }
+  let pref, seen, slide, push, font;
+  try { [pref, seen, slide, push, font] = await Promise.all([store.getPref('theme'), store.getPref('chrome'), store.getPref('slide'), store.getPref('push'), store.getPref('font')]); } catch { /* defaults */ }
+  if (font) S.term.setFontSize(font);
   S.push = push === 'on';
   S.theme = migrateTheme(pref, S.machines);
   S.slide = slide !== 'off';
@@ -160,6 +161,15 @@ function showTheme() {
   const name = themeChoice(S.theme, S.themes);
   applyChrome(chromeFor(name, S.themes, S.lastSeen));
   renderThemes('sheet-theme', 'theme-row', S.themes, name);
+}
+
+// pickFont changes the terminal's reading size by step px: the program
+// gets the size that now fills the band.
+function pickFont(step) {
+  S.term.setFontSize(S.term.fontPx + step);
+  $('font-size').textContent = S.term.fontPx;
+  store.putPref('font', S.term.fontPx).catch(() => {});
+  refit(false);
 }
 
 function pickSlide(on) {
@@ -1017,6 +1027,7 @@ function newTerm() {
 function openSettings() {
   renderThemes('sheet-theme', 'theme-row', S.themes, themeChoice(S.theme, S.themes));
   $('sheet-slide').checked = S.slide;
+  $('font-size').textContent = S.term.fontPx;
   $('settings-push').checked = S.push && pushSupported();
   $('settings-push').disabled = !pushSupported();
   pushHint();
@@ -1362,6 +1373,8 @@ function wireUI() {
   $('sheet-machines').addEventListener('click', goHome);
   $('sheet-theme').addEventListener('change', e => pickTheme(e.target.value));
   $('sheet-slide').addEventListener('change', e => pickSlide(e.target.checked));
+  $('font-down').addEventListener('click', () => pickFont(-1));
+  $('font-up').addEventListener('click', () => pickFont(1));
   const input = $('t-input');
   // The field takes the height of its text, up to the CSS's max-height.
   const fitInput = () => {

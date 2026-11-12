@@ -45,6 +45,7 @@ export class ImageLRU {
 }
 
 export const FONT_PX = 13; // reading size, CSS px
+export const FONT_MIN = 8, FONT_MAX = 22; // the setting's bounds
 const FAMILY = 'IosevkaTerm';
 const FAINT = 0.55;
 const LONG_PRESS = 450; // ms on a line before it is selected
@@ -140,6 +141,7 @@ export class Term {
     this.panX = 0;
     this.panY = 0;
     this.raf = 0;
+    this.fontPx = FONT_PX;
     this.measure();
     this.resize();
     this.gestures();
@@ -148,7 +150,7 @@ export class Term {
   // measure sets the cell size once per font size, in device pixels.
   measure() {
     this.dpr = window.devicePixelRatio || 1;
-    this.px = Math.round(FONT_PX * this.dpr);
+    this.px = Math.round(this.fontPx * this.dpr);
     this.g.font = `${this.px}px ${FAMILY}`;
     const m = this.g.measureText('M');
     const asc = m.fontBoundingBoxAscent || this.px * 0.8;
@@ -157,6 +159,23 @@ export class Term {
     this.ch = Math.max(1, Math.round(asc + desc));
     this.base = Math.round(asc);
     this.lineW = Math.max(1, Math.round(this.dpr));
+  }
+
+  // setFontSize changes the reading size (CSS px): the cells are measured
+  // again and the grid drawn at their new size. The caller sends the size
+  // that now fills the band.
+  setFontSize(px) {
+    px = Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(px) || FONT_PX));
+    if (px === this.fontPx) return;
+    this.fontPx = px;
+    this.measure();
+    const gw = this.screen.cols * this.cw, gh = this.screen.rows * this.ch;
+    this.grid.width = Math.max(1, gw);
+    this.grid.height = Math.max(1, gh);
+    this.g.font = `${this.px}px ${FAMILY}`;
+    for (let y = 0; y < this.screen.rows; y++) this.drawLine(y);
+    this.drawImages();
+    this.resetView();
   }
 
   // resize follows the band's size (rotation, keyboard).
