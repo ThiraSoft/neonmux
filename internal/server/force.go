@@ -58,7 +58,7 @@ func daemonPID() int {
 	return 0
 }
 
-var cliCommands = []string{"open", "notify", "fx", "theme", "toast", "rename", "float", "diff", "agent", "capture", "send-keys", "ls", "kill-server", "restart", "restart-server", "icon"}
+var cliCommands = []string{"open", "notify", "push", "fx", "theme", "toast", "rename", "float", "diff", "agent", "capture", "send-keys", "ls", "kill-server", "restart", "restart-server", "icon"}
 
 // ForceReport summarizes a forced restart.
 type ForceReport struct {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -627,6 +628,31 @@ func (s *Server) serveRemoteCLI(w io.Writer, req Request) {
 		fmt.Fprintln(w, "error: usage: neonmux remote on|off|status|devices|revoke <device name or id>")
 		return
 	}
+	fmt.Fprintln(w, "ok")
+}
+
+// servePush sends `neonmux push [message]` to the phones at once, named after
+// the pane it was typed in: an agent saying it is done.
+func (s *Server) servePush(w io.Writer, req Request) {
+	if s.rem == nil {
+		fmt.Fprintln(w, "error: remote control unavailable: "+s.remErr)
+		return
+	}
+	info := remote.SessionInfo{Key: req.Pane}
+	for _, si := range (&remoteHost{s: s}).Sessions() {
+		if si.Key == req.Pane {
+			info = si
+			break
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	n, err := s.rem.Push(ctx, info, strings.Join(req.Args, " "))
+	if err != nil {
+		fmt.Fprintln(w, "error: "+err.Error())
+		return
+	}
+	fmt.Fprintf(w, "sent to %d phone(s)\n", n)
 	fmt.Fprintln(w, "ok")
 }
 

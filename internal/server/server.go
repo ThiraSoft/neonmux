@@ -1362,6 +1362,9 @@ func (s *Server) serveCLI(nc net.Conn, r *bufio.Reader) {
 	case "remote":
 		s.serveRemoteCLI(nc, req)
 		return
+	case "push":
+		s.servePush(nc, req)
+		return
 	case "schedule":
 		s.serveSchedule(nc, req)
 		return

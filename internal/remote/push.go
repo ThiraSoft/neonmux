@@ -288,8 +288,8 @@ func pushBody(s SessionInfo) string {
 
 // sendPush posts one notification. A subscription the service says is gone
 // (the phone turned it off, removed the app) is forgotten.
-func (r *Remote) sendPush(ctx context.Context, device string, sub pushSub, s SessionInfo) error {
-	plain, err := json.Marshal(pushPayload{Title: r.name, Body: pushBody(s), Key: s.Key, Device: device})
+func (r *Remote) sendPush(ctx context.Context, device string, sub pushSub, key, text string) error {
+	plain, err := json.Marshal(pushPayload{Title: r.name, Body: text, Key: key, Device: device})
 	if err != nil {
 		return err
 	}
@@ -314,7 +314,7 @@ func (r *Remote) sendPush(ctx context.Context, device string, sub pushSub, s Ses
 	h.Set("TTL", fmt.Sprint(int(pushTTL.Seconds())))
 	h.Set("Urgency", "high")
 	// A newer notification for the same terminal replaces an undelivered one.
-	topic := sha256.Sum256([]byte(s.Key))
+	topic := sha256.Sum256([]byte(key))
 	h.Set("Topic", base64.RawURLEncoding.EncodeToString(topic[:])[:32])
 	resp, err := r.pushClient.Do(req)
 	if err != nil {
@@ -390,7 +390,7 @@ func (r *Remote) scanPush(ctx context.Context, sc *pushScan) {
 		}
 		for _, s := range fresh {
 			go func() {
-				if err := r.sendPush(ctx, device, sub, s); err != nil && ctx.Err() == nil {
+				if err := r.sendPush(ctx, device, sub, s.Key, pushBody(s)); err != nil && ctx.Err() == nil {
 					r.setErr("push to " + name + ": " + logField(err.Error()))
 				}
 			}()
@@ -412,4 +412,61 @@ func (r *Remote) pushLoop(s *serving) {
 			r.scanPush(s.ctx, sc)
 		}
 	}
+}
+
+// ErrNoPhone is Push's answer when no phone turned notifications on.
+var ErrNoPhone = errors.New("no phone has notifications turned on")
+
+// Push notifies every subscribed phone now, for the terminal s: an agent
+// asked for it (neonmux push), typically when it is done. Unlike scanPush it
+// does not hold back when someone is at the machine or a phone has the app
+// open, since it was asked. It waits for the push service and returns how
+// many phones it reached; it fails only when none was.
+func (r *Remote) Push(ctx context.Context, s SessionInfo, msg string) (int, error) {
+	if !r.Enabled() {
+		return 0, errors.New("remote control is off (neonmux remote on)")
+	}
+	name := s.Name
+	if name == "" {
+		name = "A terminal"
+	}
+	text := name
+	if msg = strings.TrimSpace(msg); msg != "" {
+		text += ": " + msg
+	}
+	if rs := []rune(text); len(rs) > maxPushBody {
+		text = string(rs[:maxPushBody-1]) + "…"
+	}
+	var (
+		mu   sync.Mutex
+		wg   sync.WaitGroup
+		sent int
+		errs []error
+	)
+	for device, sub := range r.push.all() {
+		if _, known := r.deviceName(device); !known {
+			r.push.remove(device, "")
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := r.sendPush(ctx, device, sub, s.Key, text)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, err)
+			} else {
+				sent++
+			}
+		}()
+	}
+	wg.Wait()
+	switch {
+	case sent > 0:
+		return sent, nil
+	case len(errs) > 0:
+		return 0, errors.Join(errs...)
+	}
+	return 0, ErrNoPhone
 }

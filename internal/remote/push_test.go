@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -364,5 +365,56 @@ func TestHandshakesCounted(t *testing.T) {
 	waitFor(t, "handshake counted", 3*time.Second, func() bool { n, _, _ := r.Handshakes(); return n >= 1 })
 	if _, at, peer := r.Handshakes(); at.IsZero() || !peer.IsLoopback() {
 		t.Fatalf("at %v peer %v", at, peer)
+	}
+}
+
+// An agent asking for a notification gets it even with someone at the
+// machine and the app open on the phone.
+func TestPushOnDemand(t *testing.T) {
+	r, _ := newTestServer(t, testRemoteOpts{})
+	ctx := context.Background()
+	if _, err := r.Push(ctx, SessionInfo{Key: "k"}, "done"); err == nil || errors.Is(err, ErrNoPhone) {
+		t.Fatalf("remote off: %v, want an error saying so", err)
+	}
+	r.mu.Lock()
+	r.enabled = true // the state only: no listener needed to push
+	r.mu.Unlock()
+	if _, err := r.Push(ctx, SessionInfo{Key: "k", Name: "claude"}, "done"); !errors.Is(err, ErrNoPhone) {
+		t.Fatalf("no subscription: %v, want ErrNoPhone", err)
+	}
+	r.host = &activeHost{fakeHost: r.host.(*fakeHost), active: true}
+	srv := newPushServer(t)
+	r.pushClient = srv.Client()
+	r.pushHostOK = func(string) bool { return true }
+	addDevice(t, r, "phone")
+	k := newPhoneKeys(t)
+	if err := r.setPush("phone", k.msg(srv.URL+"/sub")); err != nil {
+		t.Fatal(err)
+	}
+	lc := &liveConn{authed: true, deviceID: "phone"}
+	r.liveMu.Lock()
+	r.live[lc] = struct{}{}
+	r.liveMu.Unlock()
+
+	n, err := r.Push(ctx, SessionInfo{Key: "k", Name: "claude"}, "  bedrock is done ")
+	if err != nil || n != 1 || srv.count() != 1 {
+		t.Fatalf("Push = %d, %v; %d sent", n, err, srv.count())
+	}
+	srv.mu.Lock()
+	body := srv.bodies[0]
+	srv.mu.Unlock()
+	var got pushPayload
+	if err := json.Unmarshal(decryptPush(t, body, k), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Body != "claude: bedrock is done" || got.Key != "k" || got.Device != "phone" {
+		t.Fatalf("payload %+v", got)
+	}
+
+	srv.mu.Lock()
+	srv.status = http.StatusInternalServerError
+	srv.mu.Unlock()
+	if _, err := r.Push(ctx, SessionInfo{Key: "k"}, ""); err == nil {
+		t.Fatal("a refused push reported as sent")
 	}
 }

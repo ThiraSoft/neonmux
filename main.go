@@ -32,6 +32,8 @@ Usage:
   neonmux [options]            starts the application
   neonmux open <file>...       opens a file in a new pane (image, sound, directory, text)
   neonmux notify <message>     flags the current pane (handy in a Claude Code hook)
+  neonmux push [message]       notifies the paired phones now, named after the current pane
+                               (an agent saying it is done; needs remote control on)
   neonmux fx <effect>          plays a visual effect: confetti, glitch
   neonmux theme <name>         switches the theme (neon-tokyo, synthwave, matrix, amber, ice, acid,
                                dark-magic, blood-moon, vaporwave, abyss, mono-dark, mono-light)
@@ -130,7 +132,7 @@ func main() {
 				return
 			}
 			fallthrough
-		case "open", "notify", "fx", "theme", "toast", "rename", "float", "diff", "agent", "ls", "kill-server", "restart-server", "remote", "schedule":
+		case "open", "notify", "push", "fx", "theme", "toast", "rename", "float", "diff", "agent", "ls", "kill-server", "restart-server", "remote", "schedule":
 			// A mistyped float option is reported here rather than in the window.
 			if cmd == "float" {
 				if _, err := ui.ParseFloatArgs(os.Args[2:]); err != nil {

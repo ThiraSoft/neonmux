@@ -42,6 +42,7 @@ iOS cuts the connection as soon as the app leaves the screen, so only a notifica
 - **It goes through Apple.** This is the one thing remote control sends outside your machines: Web Push on an iPhone goes through Apple's push service. The daemon only posts to `*.push.apple.com`, and the content (machine, terminal, what the agent asks) is encrypted for the phone (RFC 8291). Apple learns that a notification was sent, and when.
 - **Off by default**, for each phone. The subscription is kept in `remote/push.json`, readable by your user only, and forgotten when the phone is revoked or turns it off.
 - **Only when it helps.** No notification while the phone has the app open on that machine, nor in the 2 minutes after a key was typed in a window. Remote control must be on.
+- **On demand**: `neonmux push [message]`, typed in a pane (by an agent at the end of a long task, say), notifies the subscribed phones at once, named after that pane ("claude: tests pass"). It does not hold back when someone is at the machine or the app is open, since it was asked, and it says how many phones it reached. Remote control must be on.
 - What the agent asks can show on the lock screen: iOS's "Show Previews" setting decides.
 
 ## Setting it up

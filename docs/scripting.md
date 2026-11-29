@@ -7,6 +7,7 @@ Every shell started by neonmux gets `NEONMUX_SOCK` (the daemon socket), `NEONMUX
 ```sh
 neonmux open photo.png song.mp3 ~/projects    # each file in the right kind of pane, a directory in the explorer
 neonmux notify "build done"                   # pulsing border and badge on this pane
+neonmux push "tests pass"                     # notification on the paired phones now (remote control on)
 neonmux fx confetti                           # or glitch
 neonmux theme synthwave
 neonmux rename "api"                          # renames the current pane (empty: automatic name)
