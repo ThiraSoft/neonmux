@@ -2150,6 +2150,13 @@ function setupViewport() {
     // The sheets sit on the same visible part, above the keyboard.
     document.documentElement.style.setProperty('--vv-h', h + 'px');
     document.documentElement.style.setProperty('--vv-top', app.style.top);
+    // Installed on the home screen, the app should reach the bottom of the
+    // screen; what it falls short by is already clear of the home indicator.
+    const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    // iOS keeps screen.width and height in portrait whatever the rotation.
+    const sh = innerWidth > innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    const gap = standalone ? Math.max(0, sh - app.getBoundingClientRect().bottom) : 0;
+    document.documentElement.style.setProperty('--app-gap', Math.round(gap) + 'px');
     if (S.term) {
       S.term.resize();
       // Rotation changes the width: the terminal takes the new size. The
