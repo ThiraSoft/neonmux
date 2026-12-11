@@ -360,6 +360,45 @@ function stopReading(tell = true) {
   title();
 }
 
+// copyable wraps a code block, a quote or a table with a button that copies
+// its text: a table as tab-separated rows, which paste into a sheet.
+function copyable(el) {
+  const text = el.tagName === 'TABLE'
+    ? Array.from(el.rows, r => Array.from(r.cells, c => c.textContent.trim()).join('\t')).join('\n')
+    : el.textContent.replace(/\n$/, '');
+  const wrap = document.createElement('div');
+  wrap.className = 'copyable';
+  el.replaceWith(wrap);
+  wrap.append(el);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'copy';
+  btn.setAttribute('aria-label', 'Copy');
+  btn.append(copyIcon());
+  btn.addEventListener('click', () => {
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(text).then(() => {
+      btn.classList.add('done');
+      setTimeout(() => btn.classList.remove('done'), 1200);
+    }).catch(() => {});
+  });
+  wrap.append(btn);
+}
+
+// copyIcon is the bar's copy icon, built node by node.
+function copyIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [k, v] of [['viewBox', '0 0 24 24'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2'],
+    ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
+  const rect = document.createElementNS(ns, 'rect');
+  for (const [k, v] of [['x', '8'], ['y', '4'], ['width', '8'], ['height', '4'], ['rx', '1']]) rect.setAttribute(k, v);
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M8 6H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2');
+  svg.append(rect, path);
+  return svg;
+}
+
 async function showChat(msg) {
   if (!S.reading || !msg || msg.pane !== S.reading) return;
   mdLoad = mdLoad || import('./md.js');
@@ -385,7 +424,10 @@ async function showChat(msg) {
     const div = document.createElement('div');
     div.className = 'msg ' + b.role;
     if (b.role === 'tool') div.textContent = b.names.join(' · ');
-    else div.append(md.toDOM(md.mdTree(b.text)));
+    else {
+      div.append(md.toDOM(md.mdTree(b.text)));
+      for (const el of div.querySelectorAll('pre, blockquote, table')) copyable(el);
+    }
     blocks.push(div);
   }
   c.replaceChildren(...blocks);
@@ -1062,7 +1104,10 @@ function stepPane(dir) {
   if (!key || key === S.key) return false;
   $('sheet').hidden = true;
   if (S.slide) slide(dir);
+  const reading = !!S.reading;
   watch(key, { peek: true });
+  // From the reading view, the next agent's conversation, if it has one.
+  if (reading && chatAvailable(S.sessions, key)) startReading();
   return true;
 }
 
@@ -1475,9 +1520,37 @@ function wireUI() {
     bottomButton();
   });
   $('t-read').addEventListener('click', () => (S.reading ? stopReading() : startReading()));
-  // The band's gestures would cancel the view's touches: it scrolls natively.
+  // The band's gestures would cancel the view's touches: it scrolls natively,
+  // and its own double tap goes to the next pane on the right half, the
+  // previous one on the left, as on the terminal.
   for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
     $('t-chat').addEventListener(ev, e => e.stopPropagation());
+  }
+  {
+    let x = 0, y = 0, moved = false, lastTap = 0, lastX = 0, lastY = 0;
+    $('t-chat').addEventListener('touchstart', e => {
+      moved = e.touches.length > 1;
+      if (e.touches.length === 1) { x = e.touches[0].clientX; y = e.touches[0].clientY; }
+    }, { passive: true });
+    $('t-chat').addEventListener('touchmove', e => {
+      const t = e.touches[0];
+      if (t && Math.hypot(t.clientX - x, t.clientY - y) > 10) moved = true;
+    }, { passive: true });
+    $('t-chat').addEventListener('touchend', e => {
+      const t = e.changedTouches[0];
+      if (moved || e.touches.length || !t || e.target.closest('button, a')) return;
+      const now = performance.now();
+      if (now - lastTap < 300 && Math.hypot(t.clientX - lastX, t.clientY - lastY) < 30) {
+        lastTap = 0;
+        e.preventDefault();
+        const r = $('t-chat').getBoundingClientRect();
+        stepPane(t.clientX >= r.left + r.width / 2 ? 'next' : 'prev');
+      } else {
+        lastTap = now;
+        lastX = t.clientX;
+        lastY = t.clientY;
+      }
+    });
   }
   $('t-chat').addEventListener('scroll', bottomButton, { passive: true });
   $('t-copy').addEventListener('click', () => {
