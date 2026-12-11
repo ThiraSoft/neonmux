@@ -222,8 +222,15 @@ type AudioMsg struct {
 	End  bool     `json:"end"`
 }
 
+// VoiceStopMsg tells the phone to stop playing and drop what it has, and
+// any piece of sentence Seq still on the way.
+type VoiceStopMsg struct {
+	Seq uint32 `json:"seq"`
+}
+
 // VoiceStatusMsg is the status line under the phone's microphone: heard
-// (Text is what was understood), empty, down (no voice service) or nohook.
+// (Text is what was understood), empty, down (no voice service), nohook, or
+// blocked (understood, not typed: the agent waits on a menu).
 type VoiceStatusMsg struct {
 	Kind string `json:"kind"`
 	Text string `json:"text,omitempty"`

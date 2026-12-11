@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGladyssSpeak(t *testing.T) {
@@ -153,5 +154,33 @@ func TestGladyssBaseSlash(t *testing.T) {
 	defer srv.Close()
 	if text, err := newGladyss(srv.URL+"/", srv.Client()).Transcribe(context.Background(), []byte("x")); err != nil || text != "ok" {
 		t.Fatalf("text %q, err %v", text, err)
+	}
+}
+
+// A voice service that stops answering, before its headers or mid-speech,
+// gives up after the stall time instead of holding the queue.
+func TestGladyssStall(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"mid"`) {
+			w.Write(make([]byte, 9600))
+			w.(http.Flusher).Flush()
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	for _, text := range []string{"x", "mid"} {
+		g := newGladyss(srv.URL, srv.Client()).(*gladyss)
+		g.stall = 100 * time.Millisecond
+		start := time.Now()
+		_, err := g.Speak(context.Background(), text, func([]byte, int) error { return nil })
+		if !errors.Is(err, errVoiceDown) || time.Since(start) > 2*time.Second {
+			t.Fatalf("%s: err %v after %v", text, err, time.Since(start))
+		}
 	}
 }

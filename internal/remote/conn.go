@@ -1030,6 +1030,11 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "empty"})
 				continue
 			}
+			if agentBlocked(r.host.Sessions(), rr.pane) {
+				// An enter typed into the agent's menu could answer it.
+				_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "blocked", Text: text})
+				continue
+			}
 			_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "heard", Text: text})
 			if t := r.host.Terminal(rr.pane); t != nil {
 				if b := encodeText(text, t.Modes()); len(b) > 0 {

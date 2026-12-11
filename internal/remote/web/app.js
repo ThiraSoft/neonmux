@@ -9,7 +9,7 @@ import { startScan } from './pair.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
-import { Player, Recorder, Awake, downsample, wavFile, recordChunks, RECORD_RATE, RECORD_MAX_MS } from './voice.js';
+import { Player, Recorder, Awake, recordWAV, recordChunks, RECORD_MAX_MS } from './voice.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 
@@ -425,6 +425,7 @@ function carStart() {
     }
   }
   if (S.audio && S.audio.state !== 'running') S.audio.resume().catch(() => {});
+  if (S.player) S.player.reset();
   S.awake = S.awake || new Awake();
   S.awake.on();
   $('band').classList.add('car');
@@ -491,7 +492,7 @@ function micSend() {
   S.recording = false;
   micUI();
   const samples = S.recorder.stop();
-  const wav = wavFile(downsample(samples, S.audio.sampleRate, RECORD_RATE), RECORD_RATE);
+  const wav = recordWAV(samples, S.audio.sampleRate);
   const parts = recordChunks(wav);
   parts.forEach((p, i) => send(T.Record, { id: S.recID, seq: i + 1, data: b64u(p), last: i === parts.length - 1 }));
   carStatus('…');
@@ -512,6 +513,7 @@ function micCancel(tell = true) {
 const CAR_STATUS = {
   empty: 'Rien entendu',
   down: 'Voix indisponible',
+  blocked: 'Claude attend une réponse à l\'écran : rien n\'a été envoyé',
   nohook: 'Pour que Claude te parle vraiment : neonmux voice-hook install',
 };
 
@@ -1115,7 +1117,7 @@ function onMessage({ type, msg }) {
       if (S.car && S.player) S.player.push(msg);
       break;
     case T.VoiceStop:
-      if (S.player) S.player.stop();
+      if (S.player) S.player.stop(msg && typeof msg.seq === 'number' ? msg.seq : 0);
       break;
     case T.VoiceStatus:
       voiceStatus(msg);

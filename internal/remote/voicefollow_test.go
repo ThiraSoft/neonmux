@@ -100,6 +100,7 @@ type fakeOut struct {
 	said   []string // the text of every sentence played to its end
 	cur    []byte
 	stops  int
+	stopAt []uint32 // the seq each stop named
 	states []string
 	ch     chan struct{}
 }
@@ -118,10 +119,11 @@ func (o *fakeOut) audio(m AudioMsg) error {
 	return nil
 }
 
-func (o *fakeOut) stop() error {
+func (o *fakeOut) stop(m VoiceStopMsg) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.stops++
+	o.stopAt = append(o.stopAt, m.Seq)
 	o.cur = nil
 	return nil
 }
@@ -430,10 +432,10 @@ func TestFollowFlush(t *testing.T) {
 	close(hold)
 	g.out.quiet(t, 0)
 	g.out.mu.Lock()
-	stops := g.out.stops
+	stops, at := g.out.stops, g.out.stopAt
 	g.out.mu.Unlock()
-	if stops != 1 {
-		t.Fatalf("%d stops", stops)
+	if stops != 1 || at[0] != 1 {
+		t.Fatalf("%d stops, naming %v; want 1 naming sentence 1", stops, at)
 	}
 	// What comes after the flush is said.
 	g.chat.add("a2", "assistant", "Après.")
@@ -468,4 +470,21 @@ func TestFollowCloseStops(t *testing.T) {
 	g.chat.add("a1", "assistant", "Rien.")
 	g.f.poll()
 	g.out.quiet(t, 0)
+}
+
+// The followed pane waiting on a menu is said too (its menu is never read
+// out), but not its done or error: its own words say those.
+func TestFollowAnnounceOwnBlocked(t *testing.T) {
+	g := newFollowRig(t)
+	t0 := g.clock.now()
+	g.host.agent("p", "working", "", t0)
+	g.f.poll()
+	g.host.agent("p", "blocked", "permission", t0)
+	g.f.poll()
+	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"neonmux attend une permission"}) {
+		t.Fatalf("said %q", got)
+	}
+	g.host.agent("p", "done", "", t0)
+	g.f.poll()
+	g.out.quiet(t, 1)
 }

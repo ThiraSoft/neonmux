@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 const (
@@ -18,6 +20,11 @@ const (
 	voiceChunkSize   = 9600  // bytes of PCM handed to the callback at once (even: 16-bit samples)
 	maxVoiceJSON     = 1 << 20
 	maxVoiceErrText  = 200 // bytes of a non-JSON error body quoted in the error
+
+	// voiceStall is how long speech may give nothing (its headers, then each
+	// piece) before the sentence is given up: a service that hangs must not
+	// hold the queue, announcements included. It covers loading the model.
+	voiceStall = 15 * time.Second
 )
 
 // errVoiceDown reports that the voice service cannot be reached at all.
@@ -38,12 +45,13 @@ type voiceService interface {
 type gladyss struct {
 	base   string
 	client *http.Client
+	stall  time.Duration // a request that gets nothing for that long gives up
 }
 
 // newGladyss returns a voiceService for the gladyss service at base, using
 // client for the requests. A trailing slash on base is ignored.
 func newGladyss(base string, client *http.Client) voiceService {
-	return &gladyss{base: strings.TrimSuffix(base, "/"), client: client}
+	return &gladyss{base: strings.TrimSuffix(base, "/"), client: client, stall: voiceStall}
 }
 
 // Speak streams the synthesized speech for text to chunk, in pieces of at
@@ -58,6 +66,20 @@ func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte,
 	if err != nil {
 		return 0, err
 	}
+	// The watchdog cancels the request when nothing comes for g.stall; it
+	// is paused while chunk runs (a slow phone is not a stalled service).
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var stalled atomic.Bool
+	watchdog := time.AfterFunc(g.stall, func() { stalled.Store(true); cancel() })
+	defer watchdog.Stop()
+	fail := func(err error) error {
+		if stalled.Load() {
+			return fmt.Errorf("%w: no answer for %v", errVoiceDown, g.stall)
+		}
+		return err
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base+"/v1/audio/speech", bytes.NewReader(body))
 	if err != nil {
 		return 0, err
@@ -65,7 +87,7 @@ func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte,
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", errVoiceDown, err)
+		return 0, fail(fmt.Errorf("%w: %v", errVoiceDown, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
@@ -82,9 +104,11 @@ func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte,
 	buf := make([]byte, voiceChunkSize)
 	var pending []byte
 	for {
+		watchdog.Reset(g.stall)
 		n, rerr := resp.Body.Read(buf)
 		pending = append(pending, buf[:n]...)
 		for len(pending) >= voiceChunkSize {
+			watchdog.Stop()
 			if err := chunk(pending[:voiceChunkSize], rate); err != nil {
 				return rate, err
 			}
@@ -94,7 +118,7 @@ func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte,
 			break
 		}
 		if rerr != nil {
-			return rate, rerr
+			return rate, fail(rerr)
 		}
 	}
 	if len(pending) > 0 {

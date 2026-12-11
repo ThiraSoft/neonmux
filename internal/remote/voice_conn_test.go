@@ -25,7 +25,7 @@ func TestVoiceFramesRoundTrip(t *testing.T) {
 		{wVoice, VoiceMsg{Pane: "k1", On: true, Skip: true}, func() any { return &VoiceMsg{} }},
 		{wRecord, RecordMsg{ID: 7, Seq: 2, Data: []byte{1, 2, 3}, Last: true, Cancel: true}, func() any { return &RecordMsg{} }},
 		{wAudio, AudioMsg{Seq: 3, Rate: 24000, Data: []byte{4, 5}, End: true}, func() any { return &AudioMsg{} }},
-		{wVoiceStop, nil, nil},
+		{wVoiceStop, VoiceStopMsg{Seq: 4}, func() any { return &VoiceStopMsg{} }},
 		{wVoiceStatus, VoiceStatusMsg{Kind: "heard", Text: "bonjour"}, func() any { return &VoiceStatusMsg{} }},
 	}
 	for _, m := range msgs {
@@ -371,5 +371,25 @@ func TestVoiceSkip(t *testing.T) {
 	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true, Skip: true})
 	if got := readSaid(t, c, 1); got[0] != "Suivante." {
 		t.Fatalf("said %q", got)
+	}
+}
+
+// What is said while the pane's agent waits on a menu is not typed: an
+// enter there could answer the menu.
+func TestRecordRefusedWhileBlocked(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	g.h.mu.Lock()
+	g.h.sessions = []SessionInfo{{Key: "k1", Name: "k1", Agent: &AgentInfo{State: "blocked", Kind: "permission"}}}
+	g.h.mu.Unlock()
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	sendWAV(t, c, 1, []byte("RIFFxxxx"), 100)
+	if m := readStatus(t, c); m.Kind != "blocked" {
+		t.Fatalf("status %+v", m)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if in := g.input("k1"); in != "" {
+		t.Fatalf("pane got %q", in)
 	}
 }

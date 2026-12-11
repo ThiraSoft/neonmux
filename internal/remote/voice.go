@@ -145,7 +145,7 @@ const maxRecord = 60*16000*2 + 44
 type connVoiceOut struct{ w io.Writer }
 
 func (o connVoiceOut) audio(m AudioMsg) error        { return writeFrame(o.w, wAudio, m) }
-func (o connVoiceOut) stop() error                   { return writeFrame(o.w, wVoiceStop, nil) }
+func (o connVoiceOut) stop(m VoiceStopMsg) error     { return writeFrame(o.w, wVoiceStop, m) }
 func (o connVoiceOut) status(m VoiceStatusMsg) error { return writeFrame(o.w, wVoiceStatus, m) }
 
 // follower returns the car mode follower of device, nil if none.
@@ -273,8 +273,9 @@ func (noVoice) Speak(context.Context, string, func([]byte, int) error) (int, err
 }
 func (noVoice) Transcribe(context.Context, []byte) (string, error) { return "", errVoiceDown }
 
-// transcribeTimeout bounds the transcription of one recording.
-const transcribeTimeout = 60 * time.Second
+// transcribeTimeout bounds the transcription of one recording: up to 60 s
+// of speech, which gladyss reads at about 1.2 times real time on the CPU.
+const transcribeTimeout = 2 * time.Minute
 
 // recording is a recording being received from the phone.
 type recording struct {
@@ -300,4 +301,14 @@ func (w *syncWriter) Write(b []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.ReadWriteCloser.Write(b)
+}
+
+// agentBlocked says whether the agent of pane waits on the user (a menu).
+func agentBlocked(list []SessionInfo, pane string) bool {
+	for _, s := range list {
+		if s.Key == pane {
+			return s.Agent != nil && s.Agent.State == "blocked"
+		}
+	}
+	return false
 }

@@ -82,7 +82,7 @@ In the reading view, the car button turns the phone into something you can use w
 
 - **Talking**: a tap on the microphone listens, a second tap sends, `Annuler` drops it. A recording stops by itself after 60 seconds. What you said is written to the terminal followed by `enter`, as if you had typed it, and shows under the microphone. Tapping the microphone also silences what was being said.
 - **Hearing**: from then on, each new message of the agent is read out loud, sentence by sentence, as it arrives. Code blocks and tables are never read. A tap on the conversation passes the sentence being said; the car button off stops everything.
-- **The other agents**: when an agent in another terminal finishes, fails or starts waiting, a short sentence says so ("golem attend une permission"), between two sentences, never in the middle of one.
+- **The other agents**: when an agent in another terminal finishes, fails or starts waiting, a short sentence says so ("golem attend une permission"), between two sentences, never in the middle of one. The agent you talk to is announced too when it waits on a menu, since its menus are not read out; what you say then is not typed, an `enter` could answer the menu, so answer it on the screen.
 - **Dead zones**: the car mode survives a dropped connection for 5 minutes. When the phone is back, it first says what the other agents did meanwhile, in one sentence, then reads the messages that came. Past 5 minutes nothing is caught up.
 - **Leaving the app**: iOS stops a web page's sound when it goes to the background or the screen locks, so the car mode only works with the app on screen.
 

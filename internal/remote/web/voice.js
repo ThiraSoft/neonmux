@@ -78,10 +78,19 @@ export class Player {
 
   get speaking() { return this.items.length > 0; }
 
+  // reset forgets the sentences numbered so far: each car mode (a new
+  // follower in the daemon) numbers its own from 1.
+  reset() {
+    this.stop();
+    this.dropTo = 0;
+    this.lastSeq = 0;
+    this.ended.clear();
+  }
+
   push(m) {
     if (!m || typeof m.seq !== 'number' || m.seq <= this.dropTo) return;
-    if (this.held) { this.held.push(m); return; }
     this.lastSeq = Math.max(this.lastSeq, m.seq);
+    if (this.held) { this.held.push(m); return; }
     if (m.end) this.ended.add(m.seq);
     let data;
     try { data = fromB64u(m.data || ''); } catch { return; }
@@ -105,12 +114,14 @@ export class Player {
     this.items.push(it);
   }
 
-  // stop silences everything and drops what was sent until now.
-  stop() {
+  // stop silences everything and drops what was sent until now, and up to
+  // seq when the daemon names the sentence it cancelled (a piece of it may
+  // still be on the way).
+  stop(seq = 0) {
     for (const it of this.items) { it.node.onended = null; try { it.node.stop(); } catch { /* not started */ } }
     this.items = [];
     this.at = 0;
-    this.dropTo = this.lastSeq;
+    this.dropTo = Math.max(this.dropTo, this.lastSeq, seq);
     if (this.held) this.held = [];
   }
 
@@ -134,7 +145,7 @@ export class Player {
   release() {
     const list = this.held || [];
     this.held = null;
-    for (const m of list) this.push(m);
+    for (const m of list) if (m.seq > this.dropTo) this.push(m);
   }
 }
 
@@ -198,4 +209,12 @@ export class Awake {
     if (this.lock) this.lock.release().catch(() => {});
     this.lock = null;
   }
+}
+
+// recordWAV turns the microphone's samples (at rate) into the file sent.
+// It holds at most RECORD_MAX_MS: the capture starts a little before the
+// timer that ends it, and the daemon refuses a longer file.
+export function recordWAV(samples, rate) {
+  const pcm = downsample(samples, rate, RECORD_RATE);
+  return wavFile(pcm.subarray(0, RECORD_RATE * RECORD_MAX_MS / 1000), RECORD_RATE);
 }

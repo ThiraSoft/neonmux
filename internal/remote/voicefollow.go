@@ -22,7 +22,7 @@ type voiceHost interface {
 // voiceOut is what the phone's connection provides to a follower.
 type voiceOut interface {
 	audio(m AudioMsg) error
-	stop() error
+	stop(m VoiceStopMsg) error
 	status(m VoiceStatusMsg) error
 }
 
@@ -139,10 +139,10 @@ func (f *voiceFollower) flush() {
 	if f.cancel != nil {
 		f.cancel()
 	}
-	out := f.out
+	out, seq := f.out, f.seq
 	f.mu.Unlock()
 	if out != nil {
-		_ = out.stop()
+		_ = out.stop(VoiceStopMsg{Seq: seq})
 	}
 }
 
@@ -238,12 +238,13 @@ func (f *voiceFollower) pollChat() {
 }
 
 // pollAgents announces the other panes' agents that start waiting, finish or
-// fail. The first look only takes note.
+// fail, and the followed pane's agent that starts waiting (its menu is not
+// in what is read out; its end is). The first look only takes note.
 func (f *voiceFollower) pollAgents() {
 	cur := map[string]AgentInfo{}
 	var say []string
 	for _, s := range f.deps.host.Sessions() {
-		if s.Key == f.pane || s.Agent == nil {
+		if s.Agent == nil {
 			continue
 		}
 		cur[s.Key] = *s.Agent
@@ -253,6 +254,9 @@ func (f *voiceFollower) pollAgents() {
 		name := s.Name
 		if name == "" {
 			name = s.Key
+		}
+		if s.Key == f.pane && s.Agent.State != "blocked" {
+			continue
 		}
 		if a := announcement(f.agents[s.Key], *s.Agent, name); a != "" {
 			say = append(say, a)

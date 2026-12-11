@@ -14,7 +14,7 @@ import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnde
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
-import { downsample, wavFile, recordChunks, pcmToFloat } from './voice.js';
+import { downsample, wavFile, recordChunks, pcmToFloat, Player, recordWAV, RECORD_RATE } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -67,7 +67,7 @@ export async function run(log) {
     [T.Voice]: { pane: 'k1', on: true, skip: true },
     [T.Record]: { id: 3, seq: 0, data: b64u(range(0, 8)), last: true },
     [T.Audio]: { seq: 1, rate: 24000, data: b64u(range(0, 4)), end: false },
-    [T.VoiceStop]: null,
+    [T.VoiceStop]: { seq: 3 },
     [T.VoiceStatus]: { kind: 'heard', text: 'bonjour' },
   };
   for (const [type, msg] of Object.entries(samples)) {
@@ -807,5 +807,40 @@ export async function run(log) {
   check('pcm to float odd byte', pcmToFloat(new Uint8Array([0, 0, 1])).length === 1);
   check('detail markers hidden', stripDetailMarkers('a\n<!-- details -->\nb\n <!-- /details --> \nc') === 'a\nb\nc');
   check('detail markers in the tree', !JSON.stringify(mdTree('a\n\n<!-- details -->\n\nb')).includes('details'));
+  {
+    // A Player on a fake AudioContext: what it schedules, what it drops.
+    const ctx = {
+      currentTime: 0, destination: {},
+      createBuffer(ch, n, rate) { return { duration: n / rate, copyToChannel() {} }; },
+      createBufferSource() { return { connect() {}, start() {}, stop() {}, onended: null }; },
+    };
+    const pcm = b64u(new Uint8Array(480));
+    const p = new Player(ctx);
+    for (let seq = 1; seq <= 5; seq++) p.push({ seq, rate: 24000, data: pcm, end: true });
+    p.stop();
+    p.reset(); // a new car mode: a new follower counts from 1 again
+    p.push({ seq: 1, rate: 24000, data: pcm, end: true });
+    check('player: a new car mode plays from seq 1 again', p.items.length === 1, String(p.items.length));
+
+    const q = new Player(ctx);
+    q.push({ seq: 1, rate: 24000, data: pcm });
+    q.hold(); // the microphone listens
+    q.stop(7); // the daemon cancelled sentence 7, a piece of it still on the way
+    q.push({ seq: 7, rate: 24000, data: pcm });
+    q.release();
+    check('player: a cancelled sentence never plays', q.items.length === 0, String(q.items.length));
+    q.push({ seq: 8, rate: 24000, data: pcm });
+    check('player: the next sentence plays', q.items.length === 1);
+
+    const r = new Player(ctx);
+    r.hold();
+    r.push({ seq: 3, rate: 24000, data: pcm });
+    r.stop();
+    r.release();
+    r.push({ seq: 3, rate: 24000, data: pcm });
+    check('player: held pieces count as received', r.items.length === 0);
+  }
+  check('record WAV capped at 60 s', recordWAV(new Float32Array(48000 * 61), 48000).length === 44 + 60 * RECORD_RATE * 2);
+  check('record WAV short', recordWAV(new Float32Array(48000), 48000).length === 44 + RECORD_RATE * 2);
   return { pass, fail };
 }
