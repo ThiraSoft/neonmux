@@ -1686,6 +1686,11 @@ function wireUI() {
   for (const ev of ['touchstart', 'touchmove', 'touchend']) {
     $('t-bottom').addEventListener(ev, e => e.stopPropagation());
   }
+  // The microphone is held down in a car: the band's long press (select
+  // and copy) must not see it.
+  for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+    $('t-car-panel').addEventListener(ev, e => e.stopPropagation());
+  }
   $('t-bottom').addEventListener('click', () => {
     if (S.reading) {
       const c = $('t-chat');
