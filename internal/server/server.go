@@ -1368,6 +1368,15 @@ func (s *Server) serveCLI(nc net.Conn, r *bufio.Reader) {
 	case "schedule":
 		s.serveSchedule(nc, req)
 		return
+	case "voice":
+		// The voice hook of the pane's agent: is a phone in car mode on it?
+		if s.rem != nil && s.rem.VoiceAsk(req.Pane) {
+			fmt.Fprintln(nc, "on")
+		} else {
+			fmt.Fprintln(nc, "off")
+		}
+		fmt.Fprintln(nc, "ok")
+		return
 	}
 	s.mu.Lock()
 	gui := s.gui

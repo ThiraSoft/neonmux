@@ -46,6 +46,9 @@ type Remote struct {
 	nonces      nonceStore    // Challenge nonces still good for one signature
 	newTerms    newTerms      // terminals opened by phones (NewTerm), per device
 
+	// voice is the car mode state, by device (voice.go).
+	voice *voiceRegistry
+
 	push       *pushStore
 	pushClient *http.Client
 	pushEvery  time.Duration

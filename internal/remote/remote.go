@@ -146,6 +146,7 @@ func New(cfg Config, host Host) (*Remote, error) {
 		host:    host,
 
 		chatHome:   claudeConfigDir(),
+		voice:      newVoiceRegistry(time.Now),
 		push:       loadPushStore(cfg.Dir),
 		pushClient: &http.Client{Timeout: pushTimeout},
 		pushEvery:  pushInterval,
