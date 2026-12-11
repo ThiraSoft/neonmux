@@ -91,7 +91,11 @@
       <p id="t-car-status" class="car-status" aria-live="polite"></p>
       <div class="car-buttons">
         <div class="car-left">
-          <button id="t-mic-cancel" type="button" class="mic-cancel" hidden>Annuler</button>
+          <button id="t-mic-cancel" type="button" class="mic-cancel" aria-label="Annuler" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18"></path>
+            </svg>
+          </button>
           <button id="t-heard-drop" type="button" class="heard" hidden>Annuler</button>
         </div>
         <button id="t-mic" type="button" class="mic" aria-label="Talk" aria-pressed="false">
