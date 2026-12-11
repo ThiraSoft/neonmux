@@ -354,7 +354,8 @@ function scaleText(step) {
   let v = 1;
   try { v = readScale(Number(localStorage.getItem('nmx_read_scale')), step); } catch { v = readScale(1, step); }
   try { localStorage.setItem('nmx_read_scale', String(v)); } catch { /* private mode: not kept */ }
-  $('t-chat').style.setProperty('--read-scale', String(v));
+  // On the band: the car panel's text follows the same size.
+  $('band').style.setProperty('--read-scale', String(v));
 }
 
 function startReading() {
