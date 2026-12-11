@@ -416,12 +416,10 @@ function carStatus(text) { $('t-car-status').textContent = text; }
 
 // carAnimate shows what the car mode is doing (voice.js carPhase).
 function carAnimate() {
-  const s = S.sessions.find(x => x.key === S.car);
   const phase = S.car ? carPhase({
     recording: S.recording,
     sending: S.sending,
     speaking: !!(S.player && S.player.speaking),
-    agent: s && s.agent ? s.agent.state : '',
   }) : '';
   const mic = $('t-mic');
   if (mic.dataset.phase === phase) return;

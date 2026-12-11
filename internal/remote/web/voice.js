@@ -226,13 +226,13 @@ export function recordWAV(samples, rate) {
   return wavFile(pcm.subarray(0, RECORD_RATE * RECORD_MAX_MS / 1000), RECORD_RATE);
 }
 
-// carPhase is what the car mode shows it is doing, most urgent first:
-// listening to the microphone, sending a recording (until the daemon says
-// what it understood), playing speech, or waiting while the agent works.
-export function carPhase({ recording, sending, speaking, agent } = {}) {
+// carPhase is what the car mode shows on its microphone, most urgent first:
+// listening, sending a recording (until the daemon says what it understood),
+// or playing speech. The agent at work is not shown there: on the
+// microphone it would look busy.
+export function carPhase({ recording, sending, speaking } = {}) {
   if (recording) return 'listening';
   if (sending) return 'sending';
   if (speaking) return 'speaking';
-  if (agent === 'working') return 'thinking';
   return '';
 }

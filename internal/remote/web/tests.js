@@ -853,7 +853,7 @@ export async function run(log) {
   check('car phase', carPhase({ recording: true, speaking: true }) === 'listening' &&
     carPhase({ sending: true, speaking: true }) === 'sending' &&
     carPhase({ speaking: true, agent: 'working' }) === 'speaking' &&
-    carPhase({ agent: 'working' }) === 'thinking' &&
+    carPhase({ agent: 'working' }) === '' &&
     carPhase({ agent: 'idle' }) === '' && carPhase({}) === '');
   return { pass, fail };
 }
