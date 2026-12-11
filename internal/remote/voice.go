@@ -272,6 +272,9 @@ func (noVoice) Speak(context.Context, string, func([]byte, int) error) (int, err
 	return 0, errVoiceDown
 }
 func (noVoice) Transcribe(context.Context, []byte) (string, error) { return "", errVoiceDown }
+func (noVoice) TranscribeLive(context.Context, int, func(string)) liveTranscription {
+	return noLive{}
+}
 
 // transcribeTimeout bounds the transcription of one recording: up to 60 s
 // of speech, which gladyss reads at about 1.2 times real time on the CPU.

@@ -38,20 +38,24 @@ type voiceService interface {
 	Speak(ctx context.Context, text string, chunk func(pcm []byte, rate int) error) (rate int, err error)
 	// Transcribe returns the text of a WAV recording.
 	Transcribe(ctx context.Context, wav []byte) (string, error)
+	// TranscribeLive starts a transcription of PCM at rate, fed while the
+	// user speaks. partial gets the text so far as it comes.
+	TranscribeLive(ctx context.Context, rate int, partial func(text string)) liveTranscription
 }
 
 // gladyss is a voiceService backed by the local gladyss HTTP service, which
 // speaks the OpenAI audio routes.
 type gladyss struct {
-	base   string
-	client *http.Client
-	stall  time.Duration // a request that gets nothing for that long gives up
+	base      string
+	client    *http.Client
+	stall     time.Duration // a request that gets nothing for that long gives up
+	finalWait time.Duration // how long a live transcription waits for its final text
 }
 
 // newGladyss returns a voiceService for the gladyss service at base, using
 // client for the requests. A trailing slash on base is ignored.
 func newGladyss(base string, client *http.Client) voiceService {
-	return &gladyss{base: strings.TrimSuffix(base, "/"), client: client, stall: voiceStall}
+	return &gladyss{base: strings.TrimSuffix(base, "/"), client: client, stall: voiceStall, finalWait: liveFinalWait}
 }
 
 // Speak streams the synthesized speech for text to chunk, in pieces of at
