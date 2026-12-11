@@ -1861,9 +1861,11 @@ function wireUI() {
     carStop();
   });
   // The car mode turned on again without a tap (a reconnection) may find
-  // the sound locked: the next touch unlocks it.
+  // the sound locked, and coming back from another app may leave it deaf:
+  // the next touch anywhere makes it anew (iOS starts sound only in a tap).
   document.addEventListener('touchend', () => {
-    if (S.car && S.audio && S.audio.state !== 'running') S.audio.resume().catch(() => {});
+    if (!S.car || !S.audio || S.recording) return;
+    if (S.audioBroken || S.audio.state !== 'running') carAudio();
   }, { passive: true });
   $('t-bigger').addEventListener('click', () => scaleText(1));
   $('t-read').addEventListener('click', () => {
