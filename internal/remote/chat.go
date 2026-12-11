@@ -1,0 +1,24 @@
+package remote
+
+// ChatEntry is one message of an agent conversation, as the phone shows it.
+type ChatEntry struct {
+	ID   string `json:"id"`   // the transcript line's uuid
+	Role string `json:"role"` // "user", "assistant" or "tool"
+	Text string `json:"text"` // markdown for user and assistant, the tool name for tool
+}
+
+// ChatSource follows one agent session and returns its last entries.
+type ChatSource interface {
+	// Entries returns the last entries, at most chatMax, oldest first.
+	// changed is false when nothing new was read since the last call.
+	Entries() (list []ChatEntry, changed bool, err error)
+}
+
+// chatSources maps a foreground process name to the constructor of its reader.
+var chatSources = map[string]func(home string, pid int) ChatSource{"claude": newClaudeChat}
+
+const (
+	chatMax     = 40       // entries kept
+	chatTextMax = 64 << 10 // bytes of one entry's text
+	chatTailMax = 8 << 20  // bytes read at most from the end of a transcript on the first read
+)

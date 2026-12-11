@@ -1,0 +1,337 @@
+package remote
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// chatFixture is a Claude config directory of one process, as the tests lay
+// it out: sessions/4242.json and projects/-x/S1.jsonl.
+type chatFixture struct {
+	t    *testing.T
+	home string
+}
+
+func newChatFixture(t *testing.T) *chatFixture {
+	t.Helper()
+	f := &chatFixture{t: t, home: t.TempDir()}
+	for _, dir := range []string{"sessions", "projects/-x"} {
+		if err := os.MkdirAll(filepath.Join(f.home, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.writeSession("S1")
+	f.copyTranscript("S1", "basic.jsonl")
+	return f
+}
+
+// writeSession points the process at sessionId.
+func (f *chatFixture) writeSession(sessionID string) {
+	f.t.Helper()
+	data, err := json.Marshal(map[string]any{"pid": 4242, "sessionId": sessionID, "cwd": "/x"})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.write(filepath.Join("sessions", "4242.json"), data)
+}
+
+// copyTranscript starts projects/-x/<name>.jsonl with a testdata file.
+func (f *chatFixture) copyTranscript(name, fixture string) {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "chat", fixture))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.write(filepath.Join("projects", "-x", name+".jsonl"), data)
+}
+
+// append adds s at the end of a transcript, as Claude Code does.
+func (f *chatFixture) append(name, s string) {
+	f.t.Helper()
+	p := filepath.Join(f.home, "projects", "-x", name+".jsonl")
+	data, err := os.ReadFile(p)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, append(data, s...), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// write puts data at a path under home.
+func (f *chatFixture) write(rel string, data []byte) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.home, rel), data, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// userLine is a user message of uuid saying text.
+func userLine(uuid, text string) string {
+	b, err := json.Marshal(map[string]any{
+		"type": "user", "uuid": uuid, "isSidechain": false,
+		"message": map[string]any{"role": "user", "content": text},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(b) + "\n"
+}
+
+// assistantLine is an assistant message of uuid whose one text block says text.
+func assistantLine(uuid, text string) string {
+	b, err := json.Marshal(map[string]any{
+		"type": "assistant", "uuid": uuid, "isSidechain": false,
+		"message": map[string]any{"id": "m_" + uuid, "role": "assistant",
+			"content": []map[string]string{{"type": "text", "text": text}}},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(b) + "\n"
+}
+
+// entriesOf reads the entries of a reader, failing the test on an error.
+func entriesOf(t *testing.T, c ChatSource) ([]ChatEntry, bool) {
+	t.Helper()
+	list, changed, err := c.Entries()
+	if err != nil {
+		t.Fatalf("Entries: %v", err)
+	}
+	return list, changed
+}
+
+// The transcript holds more than the phone shows: only the last chatMax, in
+// order, and nothing new on the next call.
+func TestClaudeChatBasic(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+
+	want := []ChatEntry{
+		{ID: "u3", Role: "user", Text: "hello **there**"},
+		{ID: "a2", Role: "assistant", Text: "# Title\n\nbody"},
+		{ID: "a3", Role: "tool", Text: "Bash"},
+	}
+	list, changed := entriesOf(t, c)
+	if !changed {
+		t.Error("first read: changed false, want true")
+	}
+	if !slices.Equal(list, want) {
+		t.Fatalf("entries %+v, want %+v", list, want)
+	}
+
+	again, changed := entriesOf(t, c)
+	if changed {
+		t.Error("second read: changed true, want false")
+	}
+	if !slices.Equal(again, want) {
+		t.Fatalf("entries %+v, want the same %+v", again, want)
+	}
+}
+
+// A line appended while the phone watches is added, once.
+func TestClaudeChatAppend(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	before, _ := entriesOf(t, c)
+
+	f.append("S1", assistantLine("a5", "later"))
+
+	list, changed := entriesOf(t, c)
+	if !changed {
+		t.Error("after the append: changed false, want true")
+	}
+	if len(list) != len(before)+1 {
+		t.Fatalf("%d entries, want %d", len(list), len(before)+1)
+	}
+	if last := list[len(list)-1]; last != (ChatEntry{ID: "a5", Role: "assistant", Text: "later"}) {
+		t.Errorf("last entry %+v, want the appended one", last)
+	}
+	if !slices.Equal(list[:len(before)], before) {
+		t.Errorf("the entries before changed: %+v, want %+v", list[:len(before)], before)
+	}
+}
+
+// A line half written is not read: it waits for its newline, then comes once.
+func TestClaudeChatPartialLine(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	before, _ := entriesOf(t, c)
+
+	full := userLine("u5", "half written")
+	half := len(full) / 2
+
+	f.append("S1", full[:half])
+	list, changed := entriesOf(t, c)
+	if changed {
+		t.Error("partial line: changed true, want false")
+	}
+	if len(list) != len(before) {
+		t.Fatalf("%d entries on a partial line, want %d", len(list), len(before))
+	}
+
+	f.append("S1", full[half:])
+	list, changed = entriesOf(t, c)
+	if !changed {
+		t.Error("complete line: changed false, want true")
+	}
+	if len(list) != len(before)+1 {
+		t.Fatalf("%d entries, want %d (the line read twice?)", len(list), len(before)+1)
+	}
+	if last := list[len(list)-1]; last != (ChatEntry{ID: "u5", Role: "user", Text: "half written"}) {
+		t.Errorf("last entry %+v, want the completed one", last)
+	}
+}
+
+// A long conversation keeps its end only.
+func TestClaudeChatKeepsLast(t *testing.T) {
+	f := newChatFixture(t)
+	var b strings.Builder
+	for i := range 100 {
+		b.WriteString(userLine(fmt.Sprintf("u%d", i), fmt.Sprintf("m%d", i)))
+	}
+	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(b.String()))
+
+	list, _ := entriesOf(t, newClaudeChat(f.home, 4242))
+	if len(list) != chatMax {
+		t.Fatalf("%d entries, want the cap %d", len(list), chatMax)
+	}
+	if list[0].ID != "u60" || list[len(list)-1].ID != "u99" {
+		t.Errorf("first %q last %q, want u60 and u99", list[0].ID, list[len(list)-1].ID)
+	}
+}
+
+// A transcript of megabytes is read from its end only: the phone shows the
+// last messages, not the whole history.
+func TestClaudeChatTail(t *testing.T) {
+	f := newChatFixture(t)
+	var b strings.Builder
+	for i := range 9 * 1024 { // about 9 MiB of lines the phone does not show
+		b.WriteString(fmt.Sprintf("{\"type\":\"api-request\",\"uuid\":\"r%d\",\"body\":\"%s\"}\n", i, strings.Repeat("x", 1000)))
+	}
+	for i := range 3 {
+		b.WriteString(userLine(fmt.Sprintf("k%d", i), fmt.Sprintf("tail %d", i)))
+	}
+	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(b.String()))
+
+	c := newClaudeChat(f.home, 4242)
+	list, _ := entriesOf(t, c)
+	if len(list) != 3 || list[0].ID != "k0" || list[2].ID != "k2" {
+		t.Fatalf("entries %+v, want the last 3 kept lines", list)
+	}
+	cc, ok := c.(*claudeChat)
+	if !ok {
+		t.Fatalf("newClaudeChat gave %T, want *claudeChat", c)
+	}
+	if cc.bytesRead > chatTailMax {
+		t.Errorf("%d bytes read on the first call, want at most %d", cc.bytesRead, chatTailMax)
+	}
+}
+
+// One huge message is cut to what the phone carries, without breaking a
+// character.
+func TestClaudeChatLongText(t *testing.T) {
+	f := newChatFixture(t)
+	text := strings.Repeat("é", 50*1024) // 100 KiB, two bytes per rune
+	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(assistantLine("big", text)))
+
+	list, _ := entriesOf(t, newClaudeChat(f.home, 4242))
+	if len(list) != 1 {
+		t.Fatalf("%d entries, want 1", len(list))
+	}
+	got := list[0].Text
+	if len(got) > chatTextMax {
+		t.Fatalf("%d bytes of text, want at most %d", len(got), chatTextMax)
+	}
+	if !utf8.ValidString(got) {
+		t.Error("text is not valid UTF-8: cut on a rune boundary")
+	}
+	if !strings.HasPrefix(text, got) {
+		t.Error("text is not a prefix of the original")
+	}
+}
+
+// A new session (after /clear) is another transcript: only its entries.
+func TestClaudeChatNewSession(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	if list, _ := entriesOf(t, c); len(list) == 0 {
+		t.Fatal("no entry on the first session")
+	}
+
+	f.writeSession("S2")
+	f.write(filepath.Join("projects", "-x", "S2.jsonl"), []byte(userLine("n1", "after clear")))
+
+	list, changed := entriesOf(t, c)
+	if !changed {
+		t.Error("new session: changed false, want true")
+	}
+	want := []ChatEntry{{ID: "n1", Role: "user", Text: "after clear"}}
+	if !slices.Equal(list, want) {
+		t.Fatalf("entries %+v, want %+v", list, want)
+	}
+}
+
+// Before Claude Code writes the session file there is nothing to show, and
+// no error to report but that the file is not there yet.
+func TestClaudeChatMissing(t *testing.T) {
+	f := newChatFixture(t)
+	if err := os.Remove(filepath.Join(f.home, "sessions", "4242.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	list, changed, err := newClaudeChat(f.home, 4242).Entries()
+	if err == nil {
+		t.Fatal("no session file: no error")
+	}
+	if changed {
+		t.Error("changed true on an error")
+	}
+	if len(list) != 0 {
+		t.Errorf("%d entries on an error, want none", len(list))
+	}
+}
+
+// Every agent the daemon knows how to read is listed here.
+func TestClaudeChatSources(t *testing.T) {
+	if chatSources["claude"] == nil {
+		t.Fatal("no reader for claude")
+	}
+}
+
+// An assistant line with two text blocks gives two entries with unique IDs.
+func TestClaudeChatTwoBlocks(t *testing.T) {
+	f := newChatFixture(t)
+	line := "{\"type\":\"assistant\",\"uuid\":\"a9\",\"isSidechain\":false,\"message\":{\"id\":\"m_a9\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"first\"},{\"type\":\"text\",\"text\":\"second\"}]}}\n"
+	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(line))
+
+	list, _ := entriesOf(t, newClaudeChat(f.home, 4242))
+	if len(list) != 2 {
+		t.Fatalf("%d entries, want 2", len(list))
+	}
+	if list[0].ID != "a9" || list[1].ID != "a9#1" {
+		t.Errorf("IDs %q and %q, want a9 and a9#1", list[0].ID, list[1].ID)
+	}
+}
+
+// A cleared conversation whose transcript holds nothing yet still empties
+// the list, and says so.
+func TestClaudeChatSwitchToEmpty(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	if list, _ := entriesOf(t, c); len(list) != 3 {
+		t.Fatalf("%d entries, want 3", len(list))
+	}
+	f.writeSession("S2")
+	f.write(filepath.Join("projects", "-x", "S2.jsonl"), nil)
+	list, changed := entriesOf(t, c)
+	if len(list) != 0 || !changed {
+		t.Fatalf("%d entries, changed %v; want none, changed", len(list), changed)
+	}
+}

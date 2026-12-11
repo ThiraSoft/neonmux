@@ -1,0 +1,11 @@
+{"type":"user","uuid":"u1","isSidechain":false,"isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"}}
+{"type":"user","uuid":"u2","isSidechain":false,"message":{"role":"user","content":"<command-name>/clear</command-name>"}}
+{"type":"user","uuid":"u3","isSidechain":false,"message":{"role":"user","content":"hello **there**"}}
+{"type":"user","uuid":"u4","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}
+{"type":"assistant","uuid":"a1","isSidechain":false,"message":{"id":"msg_1","role":"assistant","content":[{"type":"thinking","thinking":"hmm"}]}}
+{"type":"assistant","uuid":"a2","isSidechain":false,"message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"# Title\n\nbody"}]}}
+{"type":"assistant","uuid":"a3","isSidechain":false,"message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"assistant","uuid":"a4","isSidechain":true,"message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"from a subagent"}]}}
+{"type":"attachment","uuid":"x1"}
+{"type":"system","uuid":"x2"}
+{"type":"api-request","uuid":"x3","body":"..."}
