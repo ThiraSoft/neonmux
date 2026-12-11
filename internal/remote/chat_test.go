@@ -355,3 +355,67 @@ func TestClaudeChatQueuedPrompt(t *testing.T) {
 		t.Fatalf("last entry %+v, want %+v", got, want)
 	}
 }
+
+// Claude Code records a task notification delivered between two turns as a
+// user line, with an origin that is not human: it is not the user's.
+func TestClaudeChatSkipsNotifications(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	entriesOf(t, c)
+	f.append("S1", `{"type":"user","uuid":"n1","isSidechain":false,"origin":{"kind":"task-notification","producer":"session-task"},"message":{"role":"user","content":"<task-notification>done</task-notification>"}}`+"\n")
+	f.append("S1", `{"type":"user","uuid":"h1","isSidechain":false,"origin":{"kind":"human"},"message":{"role":"user","content":"mine"}}`+"\n")
+	list, _ := entriesOf(t, c)
+	if len(list) != 4 {
+		t.Fatalf("%d entries, want 4: %+v", len(list), list)
+	}
+	if got, want := list[3], (ChatEntry{ID: "h1", Role: "user", Text: "mine"}); got != want {
+		t.Fatalf("last entry %+v, want %+v", got, want)
+	}
+}
+
+// A message typed while Claude works is enqueued when it is sent and only
+// delivered, as a queued_command attachment, when the tool under way is
+// done: it shows from the enqueue, and its delivery adds nothing more. A task
+// notification enqueued the same way stays out.
+func TestClaudeChatPendingPrompt(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	entriesOf(t, c)
+	f.append("S1", `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-11T13:00:19.000Z","content":"sent from the phone"}`+"\n")
+	f.append("S1", `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-11T13:00:20.000Z","content":"<task-notification>\n<task-id>x</task-id>\n</task-notification>"}`+"\n")
+	list, changed := entriesOf(t, c)
+	if !changed || len(list) != 4 {
+		t.Fatalf("after the enqueue: %d entries (changed %v), want 4: %+v", len(list), changed, list)
+	}
+	if e := list[3]; e.Role != "user" || e.Text != "sent from the phone" || e.ID == "" {
+		t.Fatalf("pending entry %+v", e)
+	}
+	f.append("S1", `{"type":"queue-operation","operation":"remove","timestamp":"2026-12-11T13:00:30.000Z","content":"sent from the phone"}`+"\n")
+	f.append("S1", `{"type":"attachment","uuid":"q9","isSidechain":false,"attachment":{"type":"queued_command","prompt":"sent from the phone","origin":{"kind":"human"}}}`+"\n")
+	if list, _ = entriesOf(t, c); len(list) != 4 {
+		t.Fatalf("after the delivery: %d entries, want still 4: %+v", len(list), list)
+	}
+	f.append("S1", `{"type":"attachment","uuid":"q10","isSidechain":false,"attachment":{"type":"queued_command","prompt":"never enqueued here","origin":{"kind":"human"}}}`+"\n")
+	if list, _ = entriesOf(t, c); len(list) != 5 || list[4].ID != "q10" {
+		t.Fatalf("a delivery with no enqueue seen: %+v", list)
+	}
+}
+
+// Once the list holds chatMax entries, a new one pushes the oldest out: the
+// length stays the same, and the reader must still say it changed. It did
+// not, and the phone stopped following a long conversation.
+func TestClaudeChatFullStillChanges(t *testing.T) {
+	f := newChatFixture(t)
+	var b strings.Builder
+	for i := range 50 {
+		b.WriteString(userLine(fmt.Sprintf("u%d", i), fmt.Sprintf("m%d", i)))
+	}
+	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(b.String()))
+	c := newClaudeChat(f.home, 4242)
+	entriesOf(t, c)
+	f.append("S1", assistantLine("a50", "new"))
+	list, changed := entriesOf(t, c)
+	if !changed || len(list) != chatMax || list[len(list)-1].ID != "a50" {
+		t.Fatalf("changed %v, %d entries, last %+v", changed, len(list), list[len(list)-1])
+	}
+}

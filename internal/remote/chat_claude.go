@@ -29,7 +29,10 @@ type claudeLine struct {
 	UUID        string `json:"uuid"`
 	IsSidechain bool   `json:"isSidechain"`
 	IsMeta      bool   `json:"isMeta"`
-	Message     struct {
+	Origin      struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	Message struct {
 		// Content is a string (a user message) or an array of blocks.
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -40,6 +43,9 @@ type claudeLine struct {
 			Kind string `json:"kind"`
 		} `json:"origin"`
 	} `json:"attachment"`
+	Operation string          `json:"operation"` // a queue-operation line
+	Timestamp string          `json:"timestamp"`
+	Content   json.RawMessage `json:"content"` // top-level, of a queue-operation line
 }
 
 // claudeBlock is one block of a message's content: the text shown, or the
@@ -61,6 +67,9 @@ type claudeChat struct {
 	bytesRead int64  // bytes read from that transcript so far
 
 	list []ChatEntry // the last chatMax entries, oldest first
+
+	// pending holds the texts shown from an enqueue and not delivered yet.
+	pending map[string]bool
 }
 
 // newClaudeChat returns the reader of the Claude Code process pid, whose
@@ -115,6 +124,7 @@ func (c *claudeChat) currentSession() (string, error) {
 func (c *claudeChat) start(id string) {
 	c.sessionID = id
 	c.list = nil
+	c.pending = nil
 	c.offset = 0
 	c.bytesRead = 0
 	c.path = ""
@@ -222,6 +232,30 @@ func (c *claudeChat) parseLine(line []byte) bool {
 	if l.IsSidechain || l.IsMeta {
 		return false // a subagent's turn, or Claude's own note
 	}
+	if l.Type == "user" && l.Origin.Kind != "" && l.Origin.Kind != "human" {
+		return false // a task notification delivered between two turns
+	}
+	if l.Type == "queue-operation" {
+		// A message queued while Claude works is recorded as an enqueue of
+		// its text: it shows at once, and the delivery (a queued_command
+		// attachment) does not show it again.
+		if l.Operation != "enqueue" {
+			return false
+		}
+		var text string
+		if err := json.Unmarshal(l.Content, &text); err != nil {
+			return false
+		}
+		if strings.HasPrefix(text, "<task-notification") {
+			return false
+		}
+		c.add(ChatEntry{ID: "queued-" + l.Timestamp, Role: "user", Text: clipChatText(text)})
+		if c.pending == nil {
+			c.pending = make(map[string]bool)
+		}
+		c.pending[text] = true
+		return true
+	}
 	if l.Type == "attachment" {
 		// A message typed while Claude works is queued and recorded as an
 		// attachment of type queued_command, origin human. It shows as the
@@ -230,6 +264,10 @@ func (c *claudeChat) parseLine(line []byte) bool {
 		if l.Attachment.Type == "queued_command" && l.Attachment.Origin.Kind == "human" {
 			if l.Attachment.Prompt == "" {
 				return false
+			}
+			if c.pending[l.Attachment.Prompt] {
+				delete(c.pending, l.Attachment.Prompt)
+				return false // already shown by the enqueue
 			}
 			c.add(ChatEntry{ID: l.UUID, Role: "user", Text: clipChatText(l.Attachment.Prompt)})
 			return true
@@ -254,7 +292,6 @@ func (c *claudeChat) parseLine(line []byte) bool {
 		content = []claudeBlock{{Type: "text", Text: s}}
 	}
 
-	before := len(c.list)
 	blockIdx := 0
 	for _, b := range content {
 		switch b.Type {
@@ -271,7 +308,8 @@ func (c *claudeChat) parseLine(line []byte) bool {
 			// thinking, tool_result and anything else stay out.
 		}
 	}
-	return len(c.list) > before
+	// Not the length: at chatMax, an entry in pushes one out.
+	return blockIdx > 0
 }
 
 // blockID returns the ID for a kept block of a line: the uuid for the first
