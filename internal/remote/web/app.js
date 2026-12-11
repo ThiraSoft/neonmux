@@ -2150,8 +2150,10 @@ function setupViewport() {
     // The sheets sit on the same visible part, above the keyboard.
     document.documentElement.style.setProperty('--vv-h', h + 'px');
     document.documentElement.style.setProperty('--vv-top', app.style.top);
-    // Installed on the home screen, the app should reach the bottom of the
-    // screen; what it falls short by is already clear of the home indicator.
+    // Installed on the home screen, recent iOS may stop the page short of
+    // the bottom of the screen (by the status bar's height) and keep that
+    // band, which nothing can be drawn in: it is already clear of the home
+    // indicator, so the bottom paddings take it off the safe area.
     const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     // iOS keeps screen.width and height in portrait whatever the rotation.
     const sh = innerWidth > innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
