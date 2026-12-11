@@ -337,6 +337,7 @@ func serverOptions() server.Options {
 			Dir: filepath.Join(server.StateDir(), "remote"), Name: name,
 			// ParseConfig already put invalid values back to their default.
 			Port: cfg.RemotePort, PagePort: cfg.RemotePagePort, IdleOff: cfg.RemoteIdle(), Version: buildVersion(),
+			VoiceURL: cfg.VoiceURL,
 		},
 	}
 }

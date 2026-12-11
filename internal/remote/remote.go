@@ -25,6 +25,7 @@ type Config struct {
 	PagePort int           // 127.0.0.1, default 8006
 	IdleOff  time.Duration // 0: never
 	Version  string        // neonmux version, served in /version.json
+	VoiceURL string        // the voice service (gladyss), "" for none
 
 	// Tests only: loopback counts as an eligible address, and the address
 	// lister can be replaced. Nothing outside this package can set them.
