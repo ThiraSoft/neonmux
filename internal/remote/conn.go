@@ -46,6 +46,15 @@ type Remote struct {
 	nonces      nonceStore    // Challenge nonces still good for one signature
 	newTerms    newTerms      // terminals opened by phones (NewTerm), per device
 
+	// voice is the car mode state, by device (voice.go); followers are the
+	// phones in car mode, by device (voicefollow.go), voiceSvc the voice
+	// service (nil: none configured).
+	voice      *voiceRegistry
+	voiceMu    sync.Mutex
+	followers  map[string]*voiceFollower
+	voiceSvc   voiceService
+	voiceEvery time.Duration // poll of a follower, voicePoll when zero
+
 	push       *pushStore
 	pushClient *http.Client
 	pushEvery  time.Duration
@@ -275,6 +284,8 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 	defer close(connDone)
 
 	defer rw.Close()
+	// The car mode speaks from its own goroutine: one frame at a time.
+	rw = &syncWriter{ReadWriteCloser: rw}
 
 	stopAfter := context.AfterFunc(ctx, func() {
 		_ = rw.Close()
@@ -647,6 +658,15 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 
 	authTimer.Stop()
 
+	// The car mode of this phone, if it has one, lives in r.followers and
+	// outlives the connection; phoneVoice is how it reaches this one.
+	phoneVoice := connVoiceOut{w: rw}
+	r.voiceBack(authedDeviceID)
+	defer r.voiceLost(authedDeviceID, phoneVoice)
+	var rec *recording // the recording being received
+	defer func() { rec.drop() }()
+	recordCh := make(chan recordResult, 1)
+
 	watcher := &connWatcher{
 		changeCh: make(chan struct{}, 1),
 		exitCh:   make(chan struct{}, 1),
@@ -1000,6 +1020,26 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 
 		case res := <-imgReady:
 			imageReady(res)
+
+		case rr := <-recordCh:
+			if rr.err != nil {
+				_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "down"})
+				continue
+			}
+			text := strings.TrimSpace(rr.text)
+			if text == "" {
+				_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "empty"})
+				continue
+			}
+			if agentBlocked(r.host.Sessions(), rr.pane) {
+				// An enter typed into the agent's menu could answer it.
+				_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "blocked", Text: text})
+				continue
+			}
+			// The phone sends what was understood as a Text: the user saw
+			// the words while saying them and tapped to end the recording
+			// (the cross drops it instead). Nothing is typed from here.
+			_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "heard", Text: text})
 
 		case nt := <-newTermCh:
 			if nt.err != nil {
@@ -1442,6 +1482,115 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				}
 				lm.Pane = key
 				_ = writeFrame(rw, wLimit, lm)
+
+			case wVoice:
+				var vm VoiceMsg
+				if err := json.Unmarshal(res.payload, &vm); err != nil {
+					continue
+				}
+				switch {
+				case vm.Skip:
+					if f := r.follower(authedDeviceID); f != nil {
+						f.skip()
+					}
+				case vm.On:
+					r.voiceOn(authedDeviceID, vm.Pane, phoneVoice)
+				default:
+					r.voiceOff(authedDeviceID, vm.Pane)
+				}
+
+			case wRecord:
+				var rm RecordMsg
+				if err := json.Unmarshal(res.payload, &rm); err != nil {
+					continue
+				}
+				f := r.follower(authedDeviceID)
+				if rm.Cancel || f == nil {
+					rec.drop()
+					rec = nil
+					continue
+				}
+				if rec == nil || rec.id != rm.ID {
+					if rm.Seq != 0 {
+						continue // the end of a recording dropped or cancelled
+					}
+					rec.drop() // a new recording replaces one never finished
+					rec = &recording{id: rm.ID, isLive: rm.Live}
+					f.flush() // the phone stopped playing to listen
+					if rm.Live && r.voiceSvc != nil {
+						// The words understood so far go to the phone as
+						// they come; partial never runs after Abort or
+						// Finish returns.
+						rec.live = r.voiceSvc.TranscribeLive(context.Background(), liveRate, func(text string) {
+							_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "partial", Text: text})
+						})
+					}
+				}
+				limit := maxRecord
+				if rec.isLive {
+					limit = maxLiveRecord
+				}
+				if rm.Seq != rec.next || rec.refused {
+					rec.refused = true
+					rec.drop()
+				} else {
+					rec.next++
+					if len(rec.data)+len(rm.Data) > limit {
+						rec.refused, rec.data = true, nil
+						rec.drop()
+					} else {
+						rec.data = append(rec.data, rm.Data...)
+						if rec.live != nil && len(rm.Data) > 0 {
+							rec.live.Write(rm.Data)
+						}
+					}
+				}
+				if !rm.Last {
+					continue
+				}
+				done := rec
+				rec = nil
+				if done.refused {
+					_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "empty"})
+					continue
+				}
+				svc, pane := r.voiceSvc, f.pane
+				if svc == nil {
+					_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "down"})
+					continue
+				}
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), transcribeTimeout)
+					defer cancel()
+					// A phone gone takes its transcription with it.
+					go func() {
+						select {
+						case <-connDone:
+							cancel()
+						case <-ctx.Done():
+						}
+					}()
+					var text string
+					var err error
+					switch {
+					case done.live != nil:
+						text, err = done.live.Finish(ctx)
+						if err != nil && ctx.Err() == nil {
+							// The live route failed (an older gladyss, one
+							// busy, a cut): the whole recording goes the
+							// usual way.
+							text, err = svc.Transcribe(ctx, pcmWAV(done.data, liveRate))
+						}
+					case done.isLive:
+						text, err = svc.Transcribe(ctx, pcmWAV(done.data, liveRate))
+					default:
+						text, err = svc.Transcribe(ctx, done.data)
+					}
+					select {
+					case recordCh <- recordResult{pane: pane, text: text, err: err}:
+					case <-connDone:
+					}
+				}()
 
 			case wReading:
 				var rm ReadingMsg

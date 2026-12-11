@@ -45,7 +45,8 @@ The config is **reloaded as soon as it is saved**, for example after `mod+,` ope
   "remote": false,
   "remote_idle_off": 30,
   "remote_port": 8007,
-  "remote_page_port": 8006
+  "remote_page_port": 8006,
+  "voice_url": "http://127.0.0.1:8420"
 }
 ```
 
@@ -75,6 +76,7 @@ The config is **reloaded as soon as it is saved**, for example after `mod+,` ope
 - `agent_flash_duration`: how long each flash lasts, in seconds, from 0.1 to 5 (default 0.5). Raising the count keeps the same rhythm: 4 flashes of 0.5 s last 2 seconds in all.
 - `remote_idle_off`: minutes without a phone before remote control turns itself off (default `30`, `0` never). The old `"30m"` string form still works.
 - `remote`, `remote_idle_off`, `remote_port`, `remote_page_port`: remote control from a phone, see [docs/remote.md](remote.md#configuration).
+- `voice_url`: the voice service of the phone's car mode (default `http://127.0.0.1:8420`, gladyss), see [docs/remote.md](remote.md#car-mode).
 
 Available themes: `neon-tokyo`, `synthwave`, `matrix`, `amber`, `ice`, `acid`, `dark-magic`, `blood-moon`, `vaporwave`, `abyss`, `mono-dark`, `mono-light`. **Dark Magic** goes for restraint: a black with a faint violet tint, desaturated hues (amethyst, old gold, sage), over a very faint arcane dust.
 

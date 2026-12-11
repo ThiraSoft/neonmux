@@ -53,6 +53,17 @@
         <path d="M20 4v5h-5"></path>
       </svg>
     </button>
+    <button id="t-smaller" type="button" class="icon size" aria-label="Smaller text" hidden>A−</button>
+    <button id="t-bigger" type="button" class="icon size" aria-label="Bigger text" hidden>A+</button>
+    <button id="t-car" type="button" class="icon" aria-label="Car mode" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 10v4"></path>
+        <path d="M8 6v12"></path>
+        <path d="M12 3v18"></path>
+        <path d="M16 7v10"></path>
+        <path d="M20 10v4"></path>
+      </svg>
+    </button>
     <button id="t-read" type="button" class="icon" aria-label="Reading view" aria-pressed="false" disabled>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 7v13"></path>
@@ -83,6 +94,34 @@
         <path d="M6 12l6 6 6-6"></path>
       </svg>
     </button>
+  </div>
+  <div id="t-car-panel" class="car-panel" hidden>
+    <button id="t-car-exit" type="button" class="car-exit" aria-label="Quitter le mode voiture">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"></path>
+        <path d="M10 17l-5-5 5-5"></path>
+        <path d="M5 12h10"></path>
+      </svg>
+    </button>
+    <p id="t-car-status" class="car-status" aria-live="polite"></p>
+    <div class="car-buttons">
+      <div class="car-left">
+        <button id="t-mic-cancel" type="button" class="mic-cancel" aria-label="Annuler" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18"></path>
+          </svg>
+        </button>
+      </div>
+      <button id="t-mic" type="button" class="mic" aria-label="Talk" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+          <path d="M5 11a7 7 0 0 0 14 0"></path>
+          <path d="M12 18v3"></path>
+        </svg>
+      </button>
+      <div class="car-right">
+      </div>
+    </div>
   </div>
   <div id="t-sel" class="sel-bar" hidden>
     <span id="t-sel-n"></span>

@@ -45,6 +45,11 @@ const (
 	wBottom         uint8 = 33
 	wReading        uint8 = 34 // phone -> daemon: start or stop following a pane's chat
 	wChat           uint8 = 35 // daemon -> phone: the chat of the followed pane
+	wVoice          uint8 = 36 // phone -> daemon: car mode on or off for a pane, or skip a sentence
+	wRecord         uint8 = 37 // phone -> daemon: a piece of a recording (WAV), or its cancel
+	wAudio          uint8 = 38 // daemon -> phone: speech to play
+	wVoiceStop      uint8 = 39 // daemon -> phone: stop playing, drop what is queued
+	wVoiceStatus    uint8 = 40 // daemon -> phone: the line under the microphone
 )
 
 // wireProto is the protocol version sent in Challenge and version.json.
@@ -188,6 +193,51 @@ type ChatMsg struct {
 	Pane    string      `json:"pane"`
 	Entries []ChatEntry `json:"entries"`
 	Error   string      `json:"error,omitempty"`
+}
+
+// VoiceMsg turns the car mode of the phone on (or moves it to Pane) or off;
+// Skip passes the sentence being said.
+type VoiceMsg struct {
+	Pane string `json:"pane"`
+	On   bool   `json:"on"`
+	Skip bool   `json:"skip,omitempty"`
+}
+
+// RecordMsg is piece Seq (from 0) of recording ID, a WAV file; Last ends it
+// and Cancel drops it. Live on piece 0 makes it a live recording: the pieces
+// are raw 16-bit mono PCM at 24 kHz, sent as the user speaks, and the daemon
+// answers partial statuses while they come.
+type RecordMsg struct {
+	ID     uint32   `json:"id"`
+	Seq    int      `json:"seq"`
+	Data   b64Bytes `json:"data,omitempty"`
+	Last   bool     `json:"last,omitempty"`
+	Cancel bool     `json:"cancel,omitempty"`
+	Live   bool     `json:"live,omitempty"`
+}
+
+// AudioMsg is a piece of speech for the phone in car mode: 16-bit mono PCM
+// at Rate. Seq numbers the sentence; End closes it (Data may be empty).
+type AudioMsg struct {
+	Seq  uint32   `json:"seq"`
+	Rate int      `json:"rate"`
+	Data b64Bytes `json:"data"`
+	End  bool     `json:"end"`
+}
+
+// VoiceStopMsg tells the phone to stop playing and drop what it has, and
+// any piece of sentence Seq still on the way.
+type VoiceStopMsg struct {
+	Seq uint32 `json:"seq"`
+}
+
+// VoiceStatusMsg is the status line under the phone's microphone: partial
+// (Text is what is understood so far of a live recording), heard (Text is
+// what was understood), empty, down (no voice service), nohook, or blocked
+// (understood, not typed: the agent waits on a menu).
+type VoiceStatusMsg struct {
+	Kind string `json:"kind"`
+	Text string `json:"text,omitempty"`
 }
 
 // NewTermDoneMsg answers NewTerm (empty payload) with the new session,

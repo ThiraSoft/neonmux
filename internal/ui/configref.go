@@ -66,6 +66,7 @@ var configHelp = map[string]string{
 	"remote_idle_off":  "minutes without a phone before remote control turns off, 0 never",
 	"remote_port":      "UDP port of remote control (WebTransport)",
 	"remote_page_port": "local port of the page tailscale serve publishes",
+	"voice_url":        "the voice service of the phone's car mode (gladyss)",
 }
 
 // configReference returns the content of the reference file.

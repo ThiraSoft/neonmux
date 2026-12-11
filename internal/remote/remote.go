@@ -25,6 +25,7 @@ type Config struct {
 	PagePort int           // 127.0.0.1, default 8006
 	IdleOff  time.Duration // 0: never
 	Version  string        // neonmux version, served in /version.json
+	VoiceURL string        // the voice service (gladyss), "" for none
 
 	// Tests only: loopback counts as an eligible address, and the address
 	// lister can be replaced. Nothing outside this package can set them.
@@ -146,10 +147,16 @@ func New(cfg Config, host Host) (*Remote, error) {
 		host:    host,
 
 		chatHome:   claudeConfigDir(),
+		voice:      newVoiceRegistry(time.Now),
 		push:       loadPushStore(cfg.Dir),
 		pushClient: &http.Client{Timeout: pushTimeout},
 		pushEvery:  pushInterval,
 		pushHostOK: applePushHost,
+	}
+	if cfg.VoiceURL != "" {
+		// No client timeout: speech streams for as long as a sentence lasts;
+		// each request has its own context.
+		r.voiceSvc = newGladyss(cfg.VoiceURL, &http.Client{})
 	}
 	r.cfg = cfg
 	r.limit = newLimiter(time.Now)
@@ -294,6 +301,7 @@ func (r *Remote) shutdownLocked(removeActive bool) bool {
 		// Every serveConn has returned and unwatched its session.
 		r.liveWG.Wait()
 	}
+	r.closeVoice()
 	r.resumes.Clear()
 	r.nonces.clear()
 	return was

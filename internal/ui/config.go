@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -66,6 +67,7 @@ type Config struct {
 	RemoteIdleOff  IdleOff `json:"remote_idle_off"`  // minutes without a phone before it turns off (0: never)
 	RemotePort     int     `json:"remote_port"`      // UDP, WebTransport
 	RemotePagePort int     `json:"remote_page_port"` // 127.0.0.1, the page tailscale serve publishes
+	VoiceURL       string  `json:"voice_url"`        // the voice service (gladyss) of the car mode
 }
 
 // DefaultConfig returns the default settings.
@@ -108,6 +110,7 @@ func DefaultConfig() Config {
 		RemoteIdleOff:  IdleOff{D: 30 * time.Minute},
 		RemotePort:     8007,
 		RemotePagePort: 8006,
+		VoiceURL:       "http://127.0.0.1:8420",
 	}
 }
 
@@ -256,6 +259,10 @@ func (c *Config) checkRemote(warn string) string {
 	if c.RemotePort <= 0 || c.RemotePort > 65535 {
 		warn = joinWarn(warn, fmt.Sprintf("remote_port %d invalid, %d used", c.RemotePort, def.RemotePort))
 		c.RemotePort = def.RemotePort
+	}
+	if u, err := url.Parse(c.VoiceURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		warn = joinWarn(warn, fmt.Sprintf("voice_url %q invalid, %s used", c.VoiceURL, def.VoiceURL))
+		c.VoiceURL = def.VoiceURL
 	}
 	if c.RemotePagePort <= 0 || c.RemotePagePort > 65535 {
 		warn = joinWarn(warn, fmt.Sprintf("remote_page_port %d invalid, %d used", c.RemotePagePort, def.RemotePagePort))

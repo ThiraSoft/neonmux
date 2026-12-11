@@ -24,6 +24,7 @@ import (
 	"github.com/ThiraSoft/neonmux/internal/remote"
 	"github.com/ThiraSoft/neonmux/internal/server"
 	"github.com/ThiraSoft/neonmux/internal/ui"
+	"github.com/ThiraSoft/neonmux/internal/voicehook"
 )
 
 const usage = `neonmux: terminals, files, images and sound in a single window.
@@ -149,6 +150,8 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case voicehook.Arg:
+			os.Exit(voiceHookCommand(os.Args[2:]))
 		case "capture", "send-keys":
 			// After the case above, since restart falls through into it.
 			os.Exit(paneCommand(cmd, os.Args[2:]))
@@ -334,6 +337,7 @@ func serverOptions() server.Options {
 			Dir: filepath.Join(server.StateDir(), "remote"), Name: name,
 			// ParseConfig already put invalid values back to their default.
 			Port: cfg.RemotePort, PagePort: cfg.RemotePagePort, IdleOff: cfg.RemoteIdle(), Version: buildVersion(),
+			VoiceURL: cfg.VoiceURL,
 		},
 	}
 }

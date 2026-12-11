@@ -440,3 +440,16 @@ func TestRemoteErrorToast(t *testing.T) {
 		t.Errorf("error toast of %d runes", n)
 	}
 }
+
+func TestConfigVoiceURL(t *testing.T) {
+	if c, _, _ := ParseConfig([]byte(`{}`)); c.VoiceURL != "http://127.0.0.1:8420" {
+		t.Fatalf("default voice_url %q", c.VoiceURL)
+	}
+	if c, warn, _ := ParseConfig([]byte(`{"voice_url":"http://golem:8420"}`)); c.VoiceURL != "http://golem:8420" || warn != "" {
+		t.Fatalf("voice_url %q, warn %q", c.VoiceURL, warn)
+	}
+	c, warn, _ := ParseConfig([]byte(`{"voice_url":"ftp://x"}`))
+	if c.VoiceURL != "http://127.0.0.1:8420" || !strings.Contains(warn, "voice_url") {
+		t.Fatalf("bad voice_url kept: %q, warn %q", c.VoiceURL, warn)
+	}
+}

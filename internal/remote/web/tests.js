@@ -12,8 +12,9 @@ import { signThenSend } from './deliver.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails, ago } from './machines.js';
 import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnder, fitPan, selectedLines } from './term.js';
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
-import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks } from './ui.js';
-import { mdTree, toDOM } from './md.js';
+import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
+import { mdTree, toDOM, stripDetailMarkers } from './md.js';
+import { downsample, pcmToFloat, Player, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, partialShown, hasSound, carPhase } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -63,6 +64,11 @@ export async function run(log) {
     [T.SetTheme]: { name: 'synthwave' },
     [T.NewTerm]: null,
     [T.NewTermDone]: { key: '0123456789abcdef' },
+    [T.Voice]: { pane: 'k1', on: true, skip: true },
+    [T.Record]: { id: 3, seq: 0, data: b64u(range(0, 8)), last: true },
+    [T.Audio]: { seq: 1, rate: 24000, data: b64u(range(0, 4)), end: false },
+    [T.VoiceStop]: { seq: 3 },
+    [T.VoiceStatus]: { kind: 'heard', text: 'bonjour' },
   };
   for (const [type, msg] of Object.entries(samples)) {
     const f = encodeFrame(+type, msg);
@@ -789,5 +795,125 @@ export async function run(log) {
       links[1].attrs.href === undefined, JSON.stringify(links.map(l => l.attrs)));
   }
 
+  check('read scale up', readScale(1, 1) === 1.15);
+  check('read scale clamps', readScale(1.6, 1) === 1.6 && readScale(0.85, -1) === 0.85);
+  check('read scale bad value', readScale(NaN, 0) === 1 && readScale(undefined, 1) === 1.15);
+  check('downsample 48k to 16k', downsample(new Float32Array([0, .5, 1, -1, -1, -1]), 48000, 16000).join() === '16384,-32767');
+  check('downsample clips', downsample(new Float32Array([2, 2, 2]), 48000, 16000).join() === '32767');
+  check('pcm to float', pcmToFloat(new Uint8Array([0xff, 0x7f, 0x00, 0x80])).join() === String([32767 / 32768, -1]));
+  check('pcm to float odd byte', pcmToFloat(new Uint8Array([0, 0, 1])).length === 1);
+  check('detail markers hidden', stripDetailMarkers('a\n<!-- details -->\nb\n <!-- /details --> \nc') === 'a\nb\nc');
+  check('detail markers in the tree', !JSON.stringify(mdTree('a\n\n<!-- details -->\n\nb')).includes('details'));
+  {
+    // A Player on a fake AudioContext: what it schedules, what it drops.
+    const ctx = {
+      currentTime: 0, destination: {},
+      createBuffer(ch, n, rate) { return { duration: n / rate, copyToChannel() {} }; },
+      createBufferSource() { return { connect() {}, start() {}, stop() {}, onended: null }; },
+    };
+    const pcm = b64u(new Uint8Array(480));
+    const p = new Player(ctx);
+    for (let seq = 1; seq <= 5; seq++) p.push({ seq, rate: 24000, data: pcm, end: true });
+    p.stop();
+    p.reset(); // a new car mode: a new follower counts from 1 again
+    p.push({ seq: 1, rate: 24000, data: pcm, end: true });
+    check('player: a new car mode plays from seq 1 again', p.items.length === 1, String(p.items.length));
+
+    const q = new Player(ctx);
+    q.push({ seq: 1, rate: 24000, data: pcm });
+    q.hold(); // the microphone listens
+    q.stop(7); // the daemon cancelled sentence 7, a piece of it still on the way
+    q.push({ seq: 7, rate: 24000, data: pcm });
+    q.release();
+    check('player: a cancelled sentence never plays', q.items.length === 0, String(q.items.length));
+    q.push({ seq: 8, rate: 24000, data: pcm });
+    check('player: the next sentence plays', q.items.length === 1);
+
+    const r = new Player(ctx);
+    r.hold();
+    r.push({ seq: 3, rate: 24000, data: pcm });
+    r.stop();
+    r.release();
+    r.push({ seq: 3, rate: 24000, data: pcm });
+    check('player: held pieces count as received', r.items.length === 0);
+    // iOS can leave a source without its ended event (the audio session
+    // taken by the microphone): past its end, it is not speaking any more.
+    const t = new Player(ctx);
+    t.push({ seq: 1, rate: 24000, data: pcm, end: true });
+    const was = t.speaking;
+    ctx.currentTime = 10;
+    check('player: not speaking once the audio is over', was && !t.speaking);
+    ctx.currentTime = 0;
+  }
+  check('record rate and chunk', RECORD_RATE === 24000 && LIVE_CHUNK === 6000 && RECORD_MAX_MS === 60000);
+  {
+    // The resampler cut in any pieces gives the same samples as all at once.
+    let seed = 7;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 1073741824 - 1; };
+    const all = Float32Array.from({ length: 10000 }, rnd);
+    for (const from of [48000, 44100]) {
+      const whole = downsample(all, from, 24000).join();
+      for (const size of [1, 127, 4096]) {
+        const r = new Resampler(from, 24000);
+        const out = [];
+        for (let i = 0; i < all.length; i += size) out.push(...r.push(all.subarray(i, i + size)));
+        check(`resampler chunked = whole (${from}, ${size})`, out.join() === whole, `${out.length} vs ${whole.split(',').length}`);
+      }
+    }
+  }
+  {
+    // Below 24 kHz (a Bluetooth headset may give 16 kHz) it interpolates.
+    const r = new Resampler(16000, 24000);
+    const flat = r.push(new Float32Array(12).fill(0.5));
+    check('resampler up keeps a steady level', flat.length >= 16 && flat.every(v => v === 16384), flat.join());
+    const ramp = Float32Array.from({ length: 1000 }, (_, i) => Math.sin(i / 7) * 0.8);
+    const whole = new Resampler(16000, 24000).push(ramp).join();
+    const c = new Resampler(16000, 24000);
+    const out = [];
+    for (let i = 0; i < ramp.length; i += 3) out.push(...c.push(ramp.subarray(i, i + 3)));
+    check('resampler up chunked = whole', out.join() === whole);
+    const mid = new Resampler(16000, 24000).push(Float32Array.from([0, 0.6, 0.6]));
+    check('resampler up interpolates', mid[0] === 0 && mid[1] === Math.round(0.4 * 32767), mid.join());
+  }
+  {
+    const sent = [];
+    const lr = new LiveRecord(48000, p => sent.push(p));
+    lr.push(new Float32Array(30000));
+    check('live record chunks', sent.length === 2 && sent[0].seq === 1 && sent[1].seq === 2 &&
+      sent.every(p => p.data.length === 12000 && !p.last), JSON.stringify(sent.map(p => [p.seq, p.data.length, p.last])));
+    lr.end();
+    check('live record end sends the rest', sent.length === 3 && sent[2].seq === 3 && sent[2].data.length === 6000 && sent[2].last === true);
+    const s16 = [];
+    const one = new LiveRecord(24000, p => s16.push(p));
+    one.push(new Float32Array([0.5, -1]));
+    one.end();
+    const v = new DataView(s16[0].data.buffer, s16[0].data.byteOffset);
+    check('live record is s16le', s16[0].data.length === 4 && v.getInt16(0, true) === 16384 && v.getInt16(2, true) === -32767);
+  }
+  {
+    const sent = [];
+    const lr = new LiveRecord(48000, p => sent.push(p));
+    for (let i = 0; i < 61; i++) lr.push(new Float32Array(48000));
+    lr.end();
+    const total = sent.reduce((k, p) => k + p.data.length, 0);
+    check('live record capped at 60 s', total === 60 * 24000 * 2 && sent[sent.length - 1].last === true, String(total));
+  }
+  {
+    const sent = [];
+    const lr = new LiveRecord(48000, p => sent.push(p));
+    lr.end();
+    check('live record end empty', sent.length === 1 && sent[0].seq === 1 && sent[0].data.length === 0 && sent[0].last === true);
+  }
+  check('partial shown only while listening or sending', partialShown({ recording: true }) && partialShown({ sending: true }) &&
+    !partialShown({}) && !partialShown({ recording: false, sending: false }));
+  check('has sound', !hasSound(new Float32Array(128)) && hasSound(Float32Array.from([0, 0, -0.001])) &&
+    !hasSound(Float32Array.from([1e-6, -1e-6])) && !hasSound(new Float32Array(0)));
+  check('car phase waits for the microphone', carPhase({ recording: true, speaking: true }) === 'waking' &&
+    carPhase({ recording: true, hearing: true }) === 'listening');
+  check('car phase', carPhase({ recording: true, hearing: true, speaking: true }) === 'listening' &&
+    carPhase({ sending: true, speaking: true }) === 'sending' &&
+    carPhase({ speaking: true, agent: 'working' }) === 'speaking' &&
+    carPhase({ agent: 'working' }) === '' &&
+    carPhase({ agent: 'idle' }) === '' && carPhase({}) === '');
   return { pass, fail };
 }
