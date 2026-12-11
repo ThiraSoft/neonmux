@@ -444,6 +444,18 @@ function heardSend(text) {
   if (!text || !S.car || S.key !== S.car || S.recording) return;
   send(T.Text, { text, enter: true });
   carStatus(text, 'sent');
+  // Shown until it is in the thread (showChat), or for a while at most.
+  S.carSent = text;
+  clearTimeout(S.carSentTimer);
+  S.carSentTimer = setTimeout(carSentShown, 15000);
+}
+
+// carSentShown clears what was sent from under the microphone, unless
+// something else took its place meanwhile.
+function carSentShown() {
+  clearTimeout(S.carSentTimer);
+  S.carSent = '';
+  if ($('t-car-status').classList.contains('sent')) carStatus('');
 }
 
 // carStart turns the car mode on for the terminal read. In a tap, it also
@@ -641,16 +653,28 @@ async function showChat(msg) {
   }
   if (msg.pane !== S.reading) return;
   const c = $('t-chat');
-  const follow = !c.childElementCount || chatAtBottom();
+  let follow = !c.childElementCount || chatAtBottom();
   const top = c.scrollTop;
   const blocks = [];
+  const entries = Array.isArray(msg.entries) ? msg.entries : [];
   if (typeof msg.error === 'string' && msg.error) {
     const p = document.createElement('p');
     p.className = 'chat-error';
     p.textContent = msg.error;
     blocks.push(p);
   }
-  for (const b of chatBlocks(Array.isArray(msg.entries) ? msg.entries : [])) {
+  const list = chatBlocks(entries);
+  // What car mode just sent is in the thread: off the panel, and the
+  // thread goes down to it.
+  if (S.carSent) {
+    const users = list.filter(b => b.role === 'user');
+    const last = users[users.length - 1];
+    if (last && typeof last.text === 'string' && last.text.includes(S.carSent)) {
+      carSentShown();
+      follow = true;
+    }
+  }
+  for (const b of list) {
     const div = document.createElement('div');
     div.className = 'msg ' + b.role;
     if (b.role === 'tool') div.textContent = b.names.join(' · ');
