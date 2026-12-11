@@ -275,12 +275,22 @@ export function partialShown({ recording, sending } = {}) {
   return !!(recording || sending);
 }
 
+// hasSound says whether a block from the microphone holds anything but
+// silence: one sample at least that is not zero once made 16-bit. iOS takes
+// a while to open the microphone and sends zeros meanwhile.
+export function hasSound(f32) {
+  for (let i = 0; i < f32.length; i++) if (Math.abs(f32[i]) * 32767 >= 0.5) return true;
+  return false;
+}
+
 // carPhase is what the car mode shows on its microphone, most urgent first:
-// listening, sending a recording (until the daemon says what it understood),
-// or playing speech. The agent at work is not shown there: on the
-// microphone it would look busy.
-export function carPhase({ recording, sending, speaking } = {}) {
-  if (recording) return 'listening';
+// waking (tapped, the microphone not sending sound yet), listening (sound
+// comes: only then does it turn pink, so words said before are not lost),
+// sending a recording (until the daemon says what it understood), or
+// playing speech. The agent at work is not shown there: on the microphone
+// it would look busy.
+export function carPhase({ recording, hearing, sending, speaking } = {}) {
+  if (recording) return hearing ? 'listening' : 'waking';
   if (sending) return 'sending';
   if (speaking) return 'speaking';
   return '';

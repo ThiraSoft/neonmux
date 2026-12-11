@@ -410,9 +410,10 @@ button:active { filter: brightness(1.3); }
   border: 0;
 }
 .mic svg { width: 44px; height: 44px; }
-.mic[aria-pressed="true"] { background: var(--pink); animation: mic-pulse 1.2s ease-in-out infinite; }
+.mic.listening { background: var(--pink); animation: mic-pulse 1.2s ease-in-out infinite; }
+.mic.waking { opacity: 0.55; }
 @keyframes mic-pulse { 50% { transform: scale(1.06); } }
-@media (prefers-reduced-motion: reduce) { .mic[aria-pressed="true"] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .mic.listening { animation: none; } }
 .mic-cancel { width: 56px; height: 56px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
 .mic-cancel svg { width: 26px; height: 26px; }
 #band.veiled .chat { visibility: hidden; }

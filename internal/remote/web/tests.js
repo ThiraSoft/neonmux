@@ -14,7 +14,7 @@ import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnde
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
-import { downsample, pcmToFloat, Player, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, partialShown, carPhase } from './voice.js';
+import { downsample, pcmToFloat, Player, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, partialShown, hasSound, carPhase } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -892,7 +892,11 @@ export async function run(log) {
   }
   check('partial shown only while listening or sending', partialShown({ recording: true }) && partialShown({ sending: true }) &&
     !partialShown({}) && !partialShown({ recording: false, sending: false }));
-  check('car phase', carPhase({ recording: true, speaking: true }) === 'listening' &&
+  check('has sound', !hasSound(new Float32Array(128)) && hasSound(Float32Array.from([0, 0, -0.001])) &&
+    !hasSound(Float32Array.from([1e-6, -1e-6])) && !hasSound(new Float32Array(0)));
+  check('car phase waits for the microphone', carPhase({ recording: true, speaking: true }) === 'waking' &&
+    carPhase({ recording: true, hearing: true }) === 'listening');
+  check('car phase', carPhase({ recording: true, hearing: true, speaking: true }) === 'listening' &&
     carPhase({ sending: true, speaking: true }) === 'sending' &&
     carPhase({ speaking: true, agent: 'working' }) === 'speaking' &&
     carPhase({ agent: 'working' }) === '' &&

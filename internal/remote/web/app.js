@@ -9,7 +9,7 @@ import { startScan } from './pair.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
-import { Player, Recorder, Awake, LiveRecord, RECORD_MAX_MS, carPhase, partialShown } from './voice.js';
+import { Player, Recorder, Awake, LiveRecord, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 
@@ -54,6 +54,7 @@ const S = {
   awake: null,
   recID: 0,          // the recording being made or sent
   recording: false,
+  hearing: false,    // the microphone sends sound, not the zeros of its start
   recTimer: 0,
   liveRec: null,     // the recording being sent as it is made (voice.js LiveRecord)
   heard: '',         // what the daemon understood, shown until sent or dropped
@@ -425,6 +426,7 @@ function carStatus(text, partial = false) {
 function carAnimate() {
   const phase = S.car ? carPhase({
     recording: S.recording,
+    hearing: S.hearing,
     sending: S.sending,
     speaking: !!(S.player && S.player.speaking),
   }) : '';
@@ -520,7 +522,9 @@ async function micStart() {
   S.recID = (S.recID + 1) >>> 0 || 1;
   const id = S.recID;
   S.recording = true;
+  S.hearing = false;
   micUI();
+  carAnimate();
   carStatus('');
   send(T.Record, { id, seq: 0, live: true });
   const rec = new LiveRecord(S.audio.sampleRate, p => {
@@ -528,7 +532,13 @@ async function micStart() {
   });
   S.liveRec = rec;
   try {
-    await S.recorder.start(f => rec.push(f));
+    await S.recorder.start(f => {
+      rec.push(f);
+      if (!S.hearing && S.recID === id && S.recording && hasSound(f)) {
+        S.hearing = true;
+        carAnimate();
+      }
+    });
   } catch {
     if (S.recID !== id || !S.recording) return;
     S.recording = false;
