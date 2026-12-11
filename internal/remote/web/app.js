@@ -45,6 +45,7 @@ const S = {
   attempt: 0,        // bumps on every connect, so stale attempts give up
   veiled: false,     // the terminal is hidden until the next authentication
   reading: null,     // the terminal whose conversation the reading view shows
+  readPanes: new Set(), // the terminals left in the reading view: back on one, it opens again
   authing: 0,        // a WebAuthn call is running: ignore visibility changes
   hiddenTimer: 0,
   pairing: null,
@@ -337,6 +338,7 @@ function chatAtBottom() {
 function startReading() {
   if (!S.key || !S.conn || S.veiled) return;
   S.reading = S.key;
+  S.readPanes.add(S.key);
   $('t-chat').replaceChildren();
   $('t-chat').hidden = false;
   $('band').classList.add('reading');
@@ -344,6 +346,12 @@ function startReading() {
   send(T.Reading, { pane: S.key, on: true });
   bottomButton();
   title();
+}
+
+// reopenReading opens the reading view again on a terminal left in it, once
+// the list says its agent is still there.
+function reopenReading() {
+  if (!S.reading && S.key && S.readPanes.has(S.key) && chatAvailable(S.sessions, S.key)) startReading();
 }
 
 // stopReading goes back to the terminal; tell says whether the daemon still
@@ -920,7 +928,11 @@ function onMessage({ type, msg }) {
   switch (type) {
     case T.Sessions:
       S.sessions = msg && Array.isArray(msg.list) ? msg.list.filter(s => s && typeof s.key === 'string') : [];
-      if (S.reading && !chatAvailable(S.sessions, S.reading)) stopReading();
+      if (S.reading && !chatAvailable(S.sessions, S.reading)) {
+        S.readPanes.delete(S.reading);
+        stopReading();
+      }
+      reopenReading();
       title();
       refreshAgent();
       if (!$('sheet').hidden) drawSessions();
@@ -1058,6 +1070,7 @@ function watch(key, { peek = false } = {}) {
   bottomButton();
   title();
   refreshAgent();
+  reopenReading();
   if (S.conn) send(T.ScheduleList, {});
   renderScheduled();
   if (peek) {
@@ -1519,7 +1532,11 @@ function wireUI() {
     S.wheelUp = 0;
     bottomButton();
   });
-  $('t-read').addEventListener('click', () => (S.reading ? stopReading() : startReading()));
+  $('t-read').addEventListener('click', () => {
+    if (!S.reading) { startReading(); return; }
+    S.readPanes.delete(S.reading);
+    stopReading();
+  });
   // The band's gestures would cancel the view's touches: it scrolls natively,
   // and its own double tap goes to the next pane on the right half, the
   // previous one on the left, as on the terminal.
