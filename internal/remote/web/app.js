@@ -283,6 +283,7 @@ function withAuth(f) {
 
 function closeConn() {
   newTermOver();
+  carStop(false);
   stopReading(false);
   clearTimeout(S.retryTimer);
   clearInterval(S.seenTimer);
@@ -336,6 +337,7 @@ function title() {
   $('t-pos').textContent = pos;
   $('t-pos').hidden = !pos;
   $('t-read').disabled = !S.reading && !chatAvailable(S.sessions, S.key);
+  $('t-car').hidden = !S.car && !chatAvailable(S.sessions, S.key);
 }
 
 // ---- the reading view: the conversation of the terminal's agent, its
@@ -354,8 +356,8 @@ function scaleText(step) {
   let v = 1;
   try { v = readScale(Number(localStorage.getItem('nmx_read_scale')), step); } catch { v = readScale(1, step); }
   try { localStorage.setItem('nmx_read_scale', String(v)); } catch { /* private mode: not kept */ }
-  // On the band: the car panel's text follows the same size.
-  $('band').style.setProperty('--read-scale', String(v));
+  // On the terminal screen: the car panel's text follows the same size.
+  $('term').style.setProperty('--read-scale', String(v));
 }
 
 function startReading() {
@@ -366,10 +368,9 @@ function startReading() {
   $('t-chat').hidden = false;
   $('band').classList.add('reading');
   $('t-read').setAttribute('aria-pressed', 'true');
-  $('t-smaller').hidden = $('t-bigger').hidden = $('t-car').hidden = false;
+  $('t-smaller').hidden = $('t-bigger').hidden = false;
   $('t-refit').hidden = true;
   send(T.Reading, { pane: S.key, on: true });
-  if (carWanted(S.key)) carStart();
   bottomButton();
   title();
 }
@@ -384,23 +385,29 @@ function reopenReading() {
 // has to hear it (not when the connection is gone).
 function stopReading(tell = true) {
   if (!S.reading) return;
-  carStop(tell);
   if (tell && S.conn) send(T.Reading, { pane: S.reading, on: false });
   S.reading = null;
   $('t-chat').hidden = true;
   $('t-chat').replaceChildren();
   $('band').classList.remove('reading');
   $('t-read').setAttribute('aria-pressed', 'false');
-  $('t-smaller').hidden = $('t-bigger').hidden = $('t-car').hidden = true;
+  $('t-smaller').hidden = $('t-bigger').hidden = true;
   $('t-refit').hidden = false;
   bottomButton();
   title();
 }
 
-// ---- the car mode: in the reading view, talk to the agent and hear it
-// (voice.js). The daemon follows the pane out loud; the page records and
-// plays. Kept per terminal on the phone, so it comes back with the reading
-// view (a reconnection included).
+// ---- the car mode: talk to the agent of the terminal shown and hear it
+// (voice.js), in the reading view or over the raw terminal. The daemon
+// follows the pane out loud; the page records and plays. Kept per terminal
+// on the phone, so it comes back with the terminal (a reconnection
+// included).
+
+// reopenCar turns the car mode on again on a terminal left in it, once the
+// list says its agent is there.
+function reopenCar() {
+  if (!S.car && S.key && S.conn && !S.veiled && carWanted(S.key) && chatAvailable(S.sessions, S.key)) carStart();
+}
 
 function carWanted(key) {
   try { return JSON.parse(localStorage.getItem('nmx_car') || '[]').includes(key); } catch { return false; }
@@ -444,10 +451,17 @@ function heardSend(text) {
   if (!text || !S.car || S.key !== S.car || S.recording) return;
   send(T.Text, { text, enter: true });
   carStatus(text, 'sent');
-  // Shown until it is in the thread (showChat), or for a while at most.
+  // Shown until it is in the thread (showChat), or for a while at most;
+  // over the raw terminal, which has no thread, a few seconds.
   S.carSent = text;
   clearTimeout(S.carSentTimer);
-  S.carSentTimer = setTimeout(carSentShown, 15000);
+  S.carSentTimer = setTimeout(carSentShown, S.reading ? 15000 : 4000);
+  if (!S.reading && S.wheelUp) {
+    // The terminal scrolled up: back to where the message is typed.
+    send(T.Bottom, { steps: S.wheelUp });
+    S.wheelUp = 0;
+    bottomButton();
+  }
 }
 
 // carSentShown clears what was sent from under the microphone, unless
@@ -461,8 +475,9 @@ function carSentShown() {
 // carStart turns the car mode on for the terminal read. In a tap, it also
 // unlocks the sound (Safari wants the AudioContext made or resumed there).
 function carStart() {
-  if (!S.reading || S.car === S.reading) return;
-  S.car = S.reading;
+  if (!S.key || S.car === S.key) return;
+  if (S.car) carStop();
+  S.car = S.key;
   if (!S.audio) carAudio();
   if (S.audio && S.audio.state !== 'running') S.audio.resume().catch(() => {});
   if (S.player) S.player.reset();
@@ -868,6 +883,7 @@ function syncOffline() {
 // about to ask for Face ID. The list goes too, its names and directories come
 // back with the session.
 function veil() {
+  carStop();
   stopReading();
   S.veiled = true;
   $('band').classList.add('veiled');
@@ -1196,7 +1212,9 @@ function onMessage({ type, msg }) {
         S.readPanes.delete(S.reading);
         stopReading();
       }
+      if (S.car && !chatAvailable(S.sessions, S.car)) carStop();
       reopenReading();
+      reopenCar();
       title();
       refreshAgent();
       if (!$('sheet').hidden) drawSessions();
@@ -1332,6 +1350,7 @@ function themeChrome(msg) {
 function watch(key, { peek = false } = {}) {
   clearTimeout(S.takeTimer);
   if (S.reading && S.reading !== key) stopReading();
+  if (S.car && S.car !== key) carStop();
   S.key = key;
   S.term.setSession(key);
   if (S.machine) {
@@ -1352,11 +1371,13 @@ function watch(key, { peek = false } = {}) {
       if (S.key !== key) return;
       send(T.Watch, { key });
       sendSize();
+      reopenCar();
     }, TAKE_AFTER);
     return;
   }
   send(T.Watch, { key });
   sendSize();
+  reopenCar(); // not while going through the panes: each would start one
 }
 
 let slideTimer = 0;
@@ -1813,9 +1834,9 @@ function wireUI() {
   scaleText(0);
   $('t-smaller').addEventListener('click', () => scaleText(-1));
   $('t-car').addEventListener('click', () => {
-    if (!S.reading) return;
-    if (S.car) { setCarWanted(S.reading, false); carStop(); return; }
-    setCarWanted(S.reading, true);
+    if (!S.key) return;
+    if (S.car) { setCarWanted(S.car, false); carStop(); return; }
+    setCarWanted(S.key, true);
     carStart();
   });
   $('t-mic').addEventListener('click', () => { if (S.recording) micSend(); else micStart(); });
@@ -2219,11 +2240,7 @@ function setupViewport() {
   });
   // The bars above and below the terminal come and go: the canvas follows.
   new ResizeObserver(() => { if (S.term) S.term.resize(); }).observe($('band'));
-  // The car panel grows with what it shows (the words heard): what sits
-  // above it follows.
-  new ResizeObserver(() => {
-    $('band').style.setProperty('--car-panel', $('t-car-panel').offsetHeight + 'px');
-  }).observe($('t-car-panel'));
+
   // A field of a sheet stays in sight once the keyboard is up.
   document.addEventListener('focusin', e => {
     const f = e.target;
