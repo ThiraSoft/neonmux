@@ -44,6 +44,7 @@ func runFG(t *testing.T, f FrameMsg, y int) int32 {
 // SetTheme switches the connection's palette (Theme and a full frame), ""
 // follows the desktop again, an unknown name is refused.
 func TestPhoneTheme(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	term := vt.New(80, 24, 100)
 	_, _ = term.Write([]byte("\x1b[31mred\x1b[0m"))

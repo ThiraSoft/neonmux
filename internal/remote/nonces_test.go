@@ -76,6 +76,7 @@ func expect(t *testing.T, client *testClient, want uint8, what string) {
 }
 
 func TestAssertionFromClosedConnectionOnce(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	d := addNonceDevice(t, r)
 	old := abandoned(t, r)
@@ -91,6 +92,7 @@ func TestAssertionFromClosedConnectionOnce(t *testing.T) {
 }
 
 func TestOwnNonceUsedOnceAcrossConnections(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	d := addNonceDevice(t, r)
 	client, nonce := dialPipe(t, r)
@@ -104,6 +106,7 @@ func TestOwnNonceUsedOnceAcrossConnections(t *testing.T) {
 }
 
 func TestExpiredNonceRefused(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	d := addNonceDevice(t, r)
 	old := abandoned(t, r)
@@ -118,6 +121,7 @@ func TestExpiredNonceRefused(t *testing.T) {
 }
 
 func TestUnknownNonceRefused(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	d := addNonceDevice(t, r)
 	unknown := make([]byte, 32)
@@ -128,6 +132,7 @@ func TestUnknownNonceRefused(t *testing.T) {
 }
 
 func TestNonceStoreBounded(t *testing.T) {
+	t.Parallel()
 	var s nonceStore
 	now := time.Now()
 	for i := range maxNonce + 1 {
@@ -147,6 +152,7 @@ func TestNonceStoreBounded(t *testing.T) {
 }
 
 func TestNoncesClearedOnDisableAndRegenerate(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	now := time.Now()
 	r.nonces.add([]byte("a"), now)
@@ -170,6 +176,7 @@ func TestNoncesClearedOnDisableAndRegenerate(t *testing.T) {
 
 // The passkey created while iOS cut the connection is sent on a new one.
 func TestPairWithNonceOfClosedConnection(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	tok := r.openPairing(time.Now()).Token()
 	old := abandoned(t, r)
@@ -195,6 +202,7 @@ func TestPairWithNonceOfClosedConnection(t *testing.T) {
 }
 
 func TestResumeWithNonceOfClosedConnection(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	key, pub := makeTestP256Key(t)
 	if err := r.devices.Add(Device{ID: "dev-r", Name: "phone", CredID: []byte("c"), PubKey: pub, Origin: nonceOrigin, Added: time.Now()}); err != nil {
@@ -219,6 +227,7 @@ func TestResumeWithNonceOfClosedConnection(t *testing.T) {
 // A signature delivered on another connection over A's nonce consumes it:
 // the same signature sent afterwards on A, over its own nonce, is refused.
 func TestOwnNonceTakenByOtherConnectionRefused(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	d := addNonceDevice(t, r)
 	a, nonceA := dialPipe(t, r)
@@ -233,6 +242,7 @@ func TestOwnNonceTakenByOtherConnectionRefused(t *testing.T) {
 }
 
 func TestOwnNonceTakenByOtherConnectionRefusedPair(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	a, nonceA := dialPipe(t, r)
 
@@ -261,6 +271,7 @@ func TestOwnNonceTakenByOtherConnectionRefusedPair(t *testing.T) {
 }
 
 func TestOwnNonceTakenByOtherConnectionRefusedResume(t *testing.T) {
+	t.Parallel()
 	r, _ := setupTestRemote(t, newFakeHost())
 	key, pub := makeTestP256Key(t)
 	if err := r.devices.Add(Device{ID: "dev-r2", Name: "phone", CredID: []byte("c2"), PubKey: pub, Origin: nonceOrigin, Added: time.Now()}); err != nil {

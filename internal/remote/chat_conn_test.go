@@ -59,6 +59,7 @@ func readChat(t *testing.T, c *testClient) ChatMsg {
 
 // Reading on a pane running Claude Code sends its conversation at once.
 func TestChatOnSendsEntries(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	_, client := startChatConn(t, f)
 
@@ -87,6 +88,7 @@ func TestChatOnSendsEntries(t *testing.T) {
 
 // What the agent writes while the phone reads reaches it.
 func TestChatFollowsAppend(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	_, client := startChatConn(t, f)
 
@@ -109,6 +111,7 @@ func TestChatFollowsAppend(t *testing.T) {
 // A new session in the same process (/clear) is another conversation: only
 // its entries are shown.
 func TestChatNewSession(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	_, client := startChatConn(t, f)
 
@@ -130,6 +133,7 @@ func TestChatNewSession(t *testing.T) {
 
 // Off stops the polling: what the agent writes afterwards goes nowhere.
 func TestChatOff(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	_, client := startChatConn(t, f)
 
@@ -143,6 +147,7 @@ func TestChatOff(t *testing.T) {
 
 // The agent leaving the pane ends the reading, once told why.
 func TestChatForegroundGone(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	h := newFakeHost()
 	h.fg = map[string]string{"k1": "claude"}
@@ -169,6 +174,7 @@ func TestChatForegroundGone(t *testing.T) {
 
 // A pane running no agent has no conversation to read.
 func TestChatNotAnAgent(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	h := newFakeHost()
 	h.fg = map[string]string{"k1": "zsh"}
@@ -190,6 +196,7 @@ func TestChatNotAnAgent(t *testing.T) {
 // A conversation too large for one frame loses its oldest messages, never
 // its newest.
 func TestChatPayloadCap(t *testing.T) {
+	t.Parallel()
 	text := strings.Repeat("x", 60<<10)
 	in := ChatMsg{Pane: "k1", Entries: make([]ChatEntry, 40)}
 	for i := range in.Entries {
@@ -212,6 +219,7 @@ func TestChatPayloadCap(t *testing.T) {
 // Claude Code started again in the same pane is a new process with its own
 // session file: the reader moves to it.
 func TestChatAgentRestarted(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	r, client := startChatConn(t, f)
 

@@ -15,6 +15,7 @@ import (
 // A pairing waiting for the desktop outlives the handshake deadline: only
 // the pairing expiry bounds it.
 func TestPairWaitOutlivesAuthTimeout(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	r, _ := setupTestRemote(t, h)
 	r.authTimeout = 200 * time.Millisecond
@@ -73,6 +74,7 @@ func TestPairWaitOutlivesAuthTimeout(t *testing.T) {
 // With no pairing open, a connection that never authenticates is still
 // closed at the deadline.
 func TestAuthTimeoutStillCloses(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	r, _ := setupTestRemote(t, h)
 	r.authTimeout = 200 * time.Millisecond
@@ -126,6 +128,7 @@ func waitResult(t *testing.T, res chan connResult, within time.Duration) (connRe
 // An open pairing does not lengthen the handshake deadline: only a
 // connection whose Pair token was accepted waits past it.
 func TestOpenPairingKeepsAuthTimeout(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	r, _ := setupTestRemote(t, h)
 	r.authTimeout = 200 * time.Millisecond
@@ -146,6 +149,7 @@ func TestOpenPairingKeepsAuthTimeout(t *testing.T) {
 // nonce. The pairing succeeds, for a new phone and for a machine paired
 // again from an origin that already has a device.
 func TestPairOnNewConnAfterAuthTimeout(t *testing.T) {
+	t.Parallel()
 	for _, repair := range []bool{false, true} {
 		name := "new phone"
 		if repair {
@@ -223,6 +227,7 @@ func TestPairOnNewConnAfterAuthTimeout(t *testing.T) {
 // With no pairing open, a paired device's connection has the plain
 // deadline.
 func TestNoPairingKeepsAuthTimeout(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	r, _ := setupTestRemote(t, h)
 	r.authTimeout = 200 * time.Millisecond
@@ -237,6 +242,7 @@ func TestNoPairingKeepsAuthTimeout(t *testing.T) {
 
 // Every refused handshake says why, for the log.
 func TestRefusedReasons(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	r, _ := setupTestRemote(t, h)
 	r.authTimeout = 200 * time.Millisecond
@@ -278,6 +284,7 @@ func TestRefusedReasons(t *testing.T) {
 // pairing with its code, so the window never sees a pairing that vanished
 // without a device.
 func TestConfirmedPairingStaysInStateUntilDeviceAdded(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	ps, err := r.StartPairing()
 	if err != nil {
@@ -335,6 +342,7 @@ func TestConfirmedPairingStaysInStateUntilDeviceAdded(t *testing.T) {
 
 // A refused decision also keeps the code shown until serveConn ends it.
 func TestRefusedPairingEndsInState(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	if _, err := r.StartPairing(); err != nil {
 		t.Fatal(err)
@@ -371,6 +379,7 @@ func TestRefusedPairingEndsInState(t *testing.T) {
 // A confirmed pairing is announced as ended while the phone stays
 // connected: the window closes its pairing screen on that push.
 func TestConfirmedPairingNotifiesEnd(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	if _, err := r.StartPairing(); err != nil {
 		t.Fatal(err)

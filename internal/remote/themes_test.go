@@ -12,6 +12,7 @@ import (
 // /themes.json gives the PWA every theme with its palette, so the picker
 // works off a connection (home screen); the service worker caches it.
 func TestWebThemesJSON(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	pageHandler("test").ServeHTTP(rec, httptest.NewRequest("GET", "/themes.json", nil))
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/json" {

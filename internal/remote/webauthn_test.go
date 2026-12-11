@@ -108,6 +108,7 @@ func signAssertion(t *testing.T, key *ecdsa.PrivateKey, authData, clientData []b
 }
 
 func TestAssertionOK(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("random-challenge-bytes-12345")
@@ -128,6 +129,7 @@ func TestAssertionOK(t *testing.T) {
 }
 
 func TestAssertionWrongType(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("random-challenge-bytes-12345")
@@ -148,6 +150,7 @@ func TestAssertionWrongType(t *testing.T) {
 }
 
 func TestAssertionWrongChallenge(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("random-challenge-bytes-12345")
@@ -169,6 +172,7 @@ func TestAssertionWrongChallenge(t *testing.T) {
 }
 
 func TestAssertionWrongOrigin(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	wrongOrigin := "https://attacker.evil.com"
@@ -190,6 +194,7 @@ func TestAssertionWrongOrigin(t *testing.T) {
 }
 
 func TestAssertionWrongRPIDHash(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("random-challenge-bytes-12345")
@@ -211,6 +216,7 @@ func TestAssertionWrongRPIDHash(t *testing.T) {
 }
 
 func TestAssertionUVMissing(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("random-challenge-bytes-12345")
@@ -231,6 +237,7 @@ func TestAssertionUVMissing(t *testing.T) {
 }
 
 func TestAssertionUPMissing(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("random-challenge-bytes-12345")
@@ -251,6 +258,7 @@ func TestAssertionUPMissing(t *testing.T) {
 }
 
 func TestAssertionSignatureByAnotherKey(t *testing.T) {
+	t.Parallel()
 	_, pubSPKI := makeTestP256Key(t)
 	otherKey, _ := makeTestP256Key(t)
 	origin := "https://host.ts.net"
@@ -272,6 +280,7 @@ func TestAssertionSignatureByAnotherKey(t *testing.T) {
 }
 
 func TestAssertionTruncatedAuthData(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("random-challenge-bytes-12345")
@@ -296,6 +305,7 @@ func TestAssertionTruncatedAuthData(t *testing.T) {
 }
 
 func TestRegistrationOK(t *testing.T) {
+	t.Parallel()
 	_, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("reg-challenge-bytes-54321")
@@ -317,6 +327,7 @@ func TestRegistrationOK(t *testing.T) {
 }
 
 func TestRegistrationRejectsNonP256(t *testing.T) {
+	t.Parallel()
 	origin := "https://host.ts.net"
 	challenge := []byte("reg-challenge-bytes-54321")
 	clientData := makeTestClientDataJSON(t, "webauthn.create", origin, challenge)
@@ -379,6 +390,7 @@ func TestRegistrationRejectsNonP256(t *testing.T) {
 }
 
 func TestAssertionMalformedInputs(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("random-challenge-bytes-12345")
@@ -421,6 +433,7 @@ func TestAssertionMalformedInputs(t *testing.T) {
 }
 
 func TestRegistrationEdgeCases(t *testing.T) {
+	t.Parallel()
 	_, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("reg-challenge-bytes-54321")
@@ -452,6 +465,7 @@ func TestRegistrationEdgeCases(t *testing.T) {
 }
 
 func TestAssertionCrossOriginTrue(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("challenge-cross-origin")
@@ -481,6 +495,7 @@ func TestAssertionCrossOriginTrue(t *testing.T) {
 }
 
 func TestAssertionTopOrigin(t *testing.T) {
+	t.Parallel()
 	key, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("challenge-top-origin")
@@ -509,6 +524,7 @@ func TestAssertionTopOrigin(t *testing.T) {
 }
 
 func TestRegistrationMismatchedCredID(t *testing.T) {
+	t.Parallel()
 	_, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("reg-challenge")
@@ -529,6 +545,7 @@ func TestRegistrationMismatchedCredID(t *testing.T) {
 }
 
 func TestRegistrationTruncatedAttestedData(t *testing.T) {
+	t.Parallel()
 	_, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("reg-challenge")
@@ -553,6 +570,7 @@ func TestRegistrationTruncatedAttestedData(t *testing.T) {
 }
 
 func TestRegistrationMissingATFlag(t *testing.T) {
+	t.Parallel()
 	_, pubSPKI := makeTestP256Key(t)
 	origin := "https://host.ts.net"
 	challenge := []byte("reg-challenge")

@@ -9,6 +9,7 @@ import (
 )
 
 func TestPairingSingleUse(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	p := NewPairing(t0)
 
@@ -32,6 +33,7 @@ func TestPairingSingleUse(t *testing.T) {
 }
 
 func TestPairingExpires(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	p := NewPairing(t0)
 	tok := p.Token()
@@ -48,6 +50,7 @@ func TestPairingExpires(t *testing.T) {
 }
 
 func TestPairingWrongToken(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	p := NewPairing(t0)
 	tok := p.Token()
@@ -76,6 +79,7 @@ func TestPairingWrongToken(t *testing.T) {
 }
 
 func TestSASCodeVector(t *testing.T) {
+	t.Parallel()
 	token := make([]byte, 16)
 	for i := 0; i < 16; i++ {
 		token[i] = byte(i) // 00..0f
@@ -94,6 +98,7 @@ func TestSASCodeVector(t *testing.T) {
 }
 
 func TestPairingConcurrent(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	p := NewPairing(t0)
 	tok := p.Token()
@@ -121,6 +126,7 @@ func TestPairingConcurrent(t *testing.T) {
 // A slow passkey creation (over a minute, seen on the iPhone) still finds
 // the token valid.
 func TestPairingValidFiveMinutes(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	p := NewPairing(t0)
 	if err := p.Use(p.Token(), t0.Add(5*time.Minute-time.Second)); err != nil {

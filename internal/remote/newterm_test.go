@@ -49,6 +49,7 @@ func errMsgOf(t *testing.T, payload []byte) string {
 // NewTerm opens a terminal at the phone's size; the phone gets the list
 // with it, then its key.
 func TestNewTermFromPhone(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	h.sessions = []SessionInfo{{Key: "s1", Name: "shell"}}
 	h.terms["s1"] = vt.New(80, 24, 100)
@@ -99,6 +100,7 @@ func TestNewTermFromPhone(t *testing.T) {
 // One creation at a time per phone, and at most newTermMax a minute: an
 // authenticated phone cannot flood the machine with shells.
 func TestNewTermLimits(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	release := make(chan struct{})
 	open := addTerm(h)
@@ -134,6 +136,7 @@ func TestNewTermLimits(t *testing.T) {
 // The limits are per device, over a sliding minute, whatever connection
 // asks.
 func TestNewTermLimiter(t *testing.T) {
+	t.Parallel()
 	var l newTerms
 	t0 := time.Now()
 	if err := l.start("a", t0); err != nil {
@@ -163,6 +166,7 @@ func TestNewTermLimiter(t *testing.T) {
 // Wheel, SetTheme and NewTerm are refused before authentication like the
 // rest: the connection closes and the host is never called.
 func TestNewMessagesNeedAuth(t *testing.T) {
+	t.Parallel()
 	for _, m := range []struct {
 		typ     uint8
 		payload any

@@ -37,6 +37,7 @@ var allowedSinks = map[string][]string{
 }
 
 func TestWebNoDOMSinks(t *testing.T) {
+	t.Parallel()
 	n := 0
 	err := fs.WalkDir(webFiles, "web", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -74,6 +75,7 @@ func TestWebNoDOMSinks(t *testing.T) {
 // The page's CSP (pageCSP) has no 'unsafe-inline': no inline script, style
 // or event handler attribute in the HTML.
 func TestWebHTMLNoInline(t *testing.T) {
+	t.Parallel()
 	scriptTag := regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
 	inlineAttr := regexp.MustCompile(`(?i)<[^>]*\s(on[a-z]+|style)\s*=`)
 	for _, name := range []string{"web/index.html", "web/selftest.html"} {
@@ -106,6 +108,7 @@ func TestWebHTMLNoInline(t *testing.T) {
 // Every file the service worker caches is served, scripts with a
 // JavaScript type (modules need it).
 func TestWebServesPWAFiles(t *testing.T) {
+	t.Parallel()
 	h := pageHandler("test")
 	sw, err := webFiles.ReadFile("web/sw.js")
 	if err != nil {
@@ -135,6 +138,7 @@ func TestWebServesPWAFiles(t *testing.T) {
 
 // wire.js mirrors the message types and the payload limit of wire.go.
 func TestWebWireConstants(t *testing.T) {
+	t.Parallel()
 	b, err := webFiles.ReadFile("web/wire.js")
 	if err != nil {
 		t.Fatal(err)
@@ -185,6 +189,7 @@ func TestWebWireConstants(t *testing.T) {
 // DEV_FILES (app.js, hashed for a development build) lists every app file
 // the service worker caches, except jsQR, fonts and icons, plus sw.js.
 func TestWebDevFilesInSW(t *testing.T) {
+	t.Parallel()
 	list := func(file, re string) map[string]bool {
 		b, err := webFiles.ReadFile(file)
 		if err != nil {
@@ -218,6 +223,7 @@ func TestWebDevFilesInSW(t *testing.T) {
 // Every button of the key row maps (app.js KEYS) to a key name the daemon
 // accepts, and the row has backspace.
 func TestWebKeyRow(t *testing.T) {
+	t.Parallel()
 	js, err := webFiles.ReadFile("web/app.js")
 	if err != nil {
 		t.Fatal(err)
@@ -262,6 +268,7 @@ func TestWebKeyRow(t *testing.T) {
 // The daemon and the PWA keep the same images with the same rule: the
 // capacity is one number on both sides.
 func TestPhoneImageSlotsMirrored(t *testing.T) {
+	t.Parallel()
 	if phoneImageSlots != 16 {
 		t.Fatalf("phoneImageSlots = %d, want 16", phoneImageSlots)
 	}

@@ -110,6 +110,7 @@ func entriesOf(t *testing.T, c ChatSource) ([]ChatEntry, bool) {
 // The transcript holds more than the phone shows: only the last chatMax, in
 // order, and nothing new on the next call.
 func TestClaudeChatBasic(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 
@@ -137,6 +138,7 @@ func TestClaudeChatBasic(t *testing.T) {
 
 // A line appended while the phone watches is added, once.
 func TestClaudeChatAppend(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 	before, _ := entriesOf(t, c)
@@ -160,6 +162,7 @@ func TestClaudeChatAppend(t *testing.T) {
 
 // A line half written is not read: it waits for its newline, then comes once.
 func TestClaudeChatPartialLine(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 	before, _ := entriesOf(t, c)
@@ -191,6 +194,7 @@ func TestClaudeChatPartialLine(t *testing.T) {
 
 // A long conversation keeps its end only.
 func TestClaudeChatKeepsLast(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	var b strings.Builder
 	for i := range 100 {
@@ -210,6 +214,7 @@ func TestClaudeChatKeepsLast(t *testing.T) {
 // A transcript of megabytes is read from its end only: the phone shows the
 // last messages, not the whole history.
 func TestClaudeChatTail(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	var b strings.Builder
 	for i := range 9 * 1024 { // about 9 MiB of lines the phone does not show
@@ -237,6 +242,7 @@ func TestClaudeChatTail(t *testing.T) {
 // One huge message is cut to what the phone carries, without breaking a
 // character.
 func TestClaudeChatLongText(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	text := strings.Repeat("é", 50*1024) // 100 KiB, two bytes per rune
 	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(assistantLine("big", text)))
@@ -259,6 +265,7 @@ func TestClaudeChatLongText(t *testing.T) {
 
 // A new session (after /clear) is another transcript: only its entries.
 func TestClaudeChatNewSession(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 	if list, _ := entriesOf(t, c); len(list) == 0 {
@@ -281,6 +288,7 @@ func TestClaudeChatNewSession(t *testing.T) {
 // Before Claude Code writes the session file there is nothing to show, and
 // no error to report but that the file is not there yet.
 func TestClaudeChatMissing(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	if err := os.Remove(filepath.Join(f.home, "sessions", "4242.json")); err != nil {
 		t.Fatal(err)
@@ -300,6 +308,7 @@ func TestClaudeChatMissing(t *testing.T) {
 
 // Every agent the daemon knows how to read is listed here.
 func TestClaudeChatSources(t *testing.T) {
+	t.Parallel()
 	if chatSources["claude"] == nil {
 		t.Fatal("no reader for claude")
 	}
@@ -307,6 +316,7 @@ func TestClaudeChatSources(t *testing.T) {
 
 // An assistant line with two text blocks gives two entries with unique IDs.
 func TestClaudeChatTwoBlocks(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	line := "{\"type\":\"assistant\",\"uuid\":\"a9\",\"isSidechain\":false,\"message\":{\"id\":\"m_a9\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"first\"},{\"type\":\"text\",\"text\":\"second\"}]}}\n"
 	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(line))
@@ -323,6 +333,7 @@ func TestClaudeChatTwoBlocks(t *testing.T) {
 // A cleared conversation whose transcript holds nothing yet still empties
 // the list, and says so.
 func TestClaudeChatSwitchToEmpty(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 	if list, _ := entriesOf(t, c); len(list) != 3 {
@@ -340,6 +351,7 @@ func TestClaudeChatSwitchToEmpty(t *testing.T) {
 // it and records it as an attachment of type queued_command, origin human.
 // It shows as the user's; a task notification queued the same way does not.
 func TestClaudeChatQueuedPrompt(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 	entriesOf(t, c)
@@ -359,6 +371,7 @@ func TestClaudeChatQueuedPrompt(t *testing.T) {
 // Claude Code records a task notification delivered between two turns as a
 // user line, with an origin that is not human: it is not the user's.
 func TestClaudeChatSkipsNotifications(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 	entriesOf(t, c)
@@ -378,6 +391,7 @@ func TestClaudeChatSkipsNotifications(t *testing.T) {
 // done: it shows from the enqueue, and its delivery adds nothing more. A task
 // notification enqueued the same way stays out.
 func TestClaudeChatPendingPrompt(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 	entriesOf(t, c)
@@ -405,6 +419,7 @@ func TestClaudeChatPendingPrompt(t *testing.T) {
 // length stays the same, and the reader must still say it changed. It did
 // not, and the phone stopped following a long conversation.
 func TestClaudeChatFullStillChanges(t *testing.T) {
+	t.Parallel()
 	f := newChatFixture(t)
 	var b strings.Builder
 	for i := range 50 {

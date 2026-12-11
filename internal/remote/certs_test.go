@@ -20,6 +20,7 @@ import (
 )
 
 func TestCertSeriesCoversAYear(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -71,6 +72,7 @@ func TestCertSeriesCoversAYear(t *testing.T) {
 }
 
 func TestCertSeriesIsStableAcrossLoads(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -91,6 +93,7 @@ func TestCertSeriesIsStableAcrossLoads(t *testing.T) {
 }
 
 func TestCertSeriesExtends(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -137,6 +140,7 @@ func TestCertSeriesExtends(t *testing.T) {
 }
 
 func TestCurrentIsValidNow(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -176,6 +180,7 @@ func TestCurrentIsValidNow(t *testing.T) {
 }
 
 func TestRegenerateChangesEverything(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -203,6 +208,7 @@ func TestRegenerateChangesEverything(t *testing.T) {
 }
 
 func TestCertHashJSONFormat(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	t1 := t0.Add(13 * 24 * time.Hour)
 	var hash [32]byte
@@ -246,6 +252,7 @@ func TestCertHashJSONFormat(t *testing.T) {
 }
 
 func TestCertFilesPermissions(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -265,6 +272,7 @@ func TestCertFilesPermissions(t *testing.T) {
 }
 
 func TestLoadCertsCorruptJSON(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -303,6 +311,7 @@ func TestLoadCertsCorruptJSON(t *testing.T) {
 }
 
 func TestLoadCertsTruncatedPEM(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -341,6 +350,7 @@ func TestLoadCertsTruncatedPEM(t *testing.T) {
 }
 
 func TestLoadCertsOneFileMissing(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
 	t.Run("missing certs.json", func(t *testing.T) {
@@ -397,6 +407,7 @@ func TestLoadCertsOneFileMissing(t *testing.T) {
 }
 
 func TestLoadCertsKeyCertMismatch(t *testing.T) {
+	t.Parallel()
 	tmp1 := filepath.Join(t.TempDir(), "remote1")
 	tmp2 := filepath.Join(t.TempDir(), "remote2")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
@@ -433,6 +444,7 @@ func TestLoadCertsKeyCertMismatch(t *testing.T) {
 }
 
 func TestLoadCertsValidityExceeds14Days(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -476,6 +488,7 @@ func TestLoadCertsValidityExceeds14Days(t *testing.T) {
 }
 
 func TestLoadCertsAt100DaysDoesNotExtend(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -498,6 +511,7 @@ func TestLoadCertsAt100DaysDoesNotExtend(t *testing.T) {
 }
 
 func TestRegenerateRollbackOnSaveFailure(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("skipping unwritable dir test as root")
 	}
@@ -531,6 +545,7 @@ func TestRegenerateRollbackOnSaveFailure(t *testing.T) {
 }
 
 func TestCertsExtendWhileRunning(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	certs, err := LoadCerts(dir, t0)

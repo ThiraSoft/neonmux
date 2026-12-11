@@ -17,6 +17,7 @@ func (l *limiter) counts() (authed, quic, pre int) {
 // a loop) frees its slots at once, not at the QUIC idle timeout: opening
 // the same machine ten times in a row is never refused.
 func TestClosedConnectionsFreeSlots(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -50,6 +51,7 @@ func hasSuffix(s, suf string) bool { return len(s) >= len(suf) && s[len(s)-len(s
 // proven again: its older connection makes way, so it is not refused as
 // busy after four tries (maxAuthed stays 4 for different phones).
 func TestReopenedPhoneReplacesItsConnection(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -76,6 +78,7 @@ func TestReopenedPhoneReplacesItsConnection(t *testing.T) {
 // Different phones still share maxAuthed: the fifth is busy, and the log
 // says which limit fired.
 func TestBusyIsLoggedAsBusy(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	if err := r.Enable(); err != nil {
 		t.Fatal(err)

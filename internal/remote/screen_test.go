@@ -29,6 +29,7 @@ func rgbToInt(c [3]uint8) int32 {
 }
 
 func TestCaptureRuns(t *testing.T) {
+	t.Parallel()
 	term := vt.New(20, 3, 100)
 	_, _ = term.Write([]byte("\x1b[1;31mred\x1b[0m plain\r\n\x1b[7minv\x1b[0m"))
 
@@ -72,6 +73,7 @@ func TestCaptureRuns(t *testing.T) {
 }
 
 func TestCaptureWide(t *testing.T) {
+	t.Parallel()
 	term := vt.New(20, 3, 100)
 	_, _ = term.Write([]byte("a漢b"))
 
@@ -97,6 +99,7 @@ func TestCaptureWide(t *testing.T) {
 }
 
 func TestCaptureOffset(t *testing.T) {
+	t.Parallel()
 	term := vt.New(20, 3, 100)
 	for i := 0; i < 10; i++ {
 		if i > 0 {
@@ -128,6 +131,7 @@ func TestCaptureOffset(t *testing.T) {
 }
 
 func TestLineHashDiffers(t *testing.T) {
+	t.Parallel()
 	l1 := Line{Run{Text: "test", FG: 0xff0000, BG: -1, Attr: 0}}
 	l2 := Line{Run{Text: "test", FG: 0x00ff00, BG: -1, Attr: 0}}
 
@@ -140,6 +144,7 @@ func TestLineHashDiffers(t *testing.T) {
 }
 
 func TestCaptureNegativeOffsetClamped(t *testing.T) {
+	t.Parallel()
 	term := vt.New(20, 3, 100)
 	_, _ = term.Write([]byte("hello world"))
 	pal := testPalette()
@@ -152,6 +157,7 @@ func TestCaptureNegativeOffsetClamped(t *testing.T) {
 }
 
 func TestCaptureHugeOffsetClamped(t *testing.T) {
+	t.Parallel()
 	term := vt.New(20, 3, 100)
 	for i := 0; i < 5; i++ {
 		_, _ = term.Write([]byte("line\r\n"))
@@ -176,6 +182,7 @@ func redPNG(w, h int) string {
 }
 
 func TestCaptureImgRects(t *testing.T) {
+	t.Parallel()
 	term := vt.New(80, 24, 0)
 	term.SetPixelSize(800, 480) // cellW = 10, cellH = 20
 
@@ -239,6 +246,7 @@ func TestCaptureImgRects(t *testing.T) {
 // Sources are in the image's reference size, the long side brought down
 // to 1280, whatever size the bitmap sent ends up with.
 func TestCaptureImgRectsRefSize(t *testing.T) {
+	t.Parallel()
 	term := vt.New(80, 24, 0)
 	term.SetPixelSize(800, 480)
 	_, _ = term.Write([]byte(fmt.Sprintf("\x1b[1;1H\x1b_Ga=T,f=100,i=1,x=200,y=100,w=1000,h=500,c=10,r=5;%s\x1b\\", redPNG(2560, 1280))))

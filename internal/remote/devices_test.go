@@ -27,6 +27,7 @@ func testP256SPKI(t *testing.T) []byte {
 }
 
 func TestDevicesRoundTripAndPerms(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -96,6 +97,7 @@ func TestDevicesRoundTripAndPerms(t *testing.T) {
 }
 
 func TestEnsureDirRefusesLoosePerms(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "loose")
 	if err := os.Mkdir(tmp, 0o755); err != nil {
 		t.Fatalf("Mkdir failed: %v", err)
@@ -108,6 +110,7 @@ func TestEnsureDirRefusesLoosePerms(t *testing.T) {
 }
 
 func TestDevicesTouchAndClear(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -171,6 +174,7 @@ func TestDevicesTouchAndClear(t *testing.T) {
 }
 
 func TestAddValidation(t *testing.T) {
+	t.Parallel()
 	tmp := filepath.Join(t.TempDir(), "remote")
 	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 
@@ -281,6 +285,7 @@ func TestAddValidation(t *testing.T) {
 }
 
 func TestDevicesRollbackOnSaveFailure(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("skipping unwritable dir test as root")
 	}

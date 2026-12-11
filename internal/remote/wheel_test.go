@@ -40,6 +40,7 @@ func readFrameMsg(t *testing.T, c *testClient) FrameMsg {
 // mouse wheel events when it tracks the mouse, arrow keys on the alternate
 // screen, the history otherwise. Frames say which case applies.
 func TestWheelFullScreenApp(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	term := vt.New(80, 24, 100)
 	for i := 0; i < 30; i++ {
@@ -126,6 +127,7 @@ func TestWheelFullScreenApp(t *testing.T) {
 // Code, which keeps adding lines below, the wheel for any other full-screen
 // program, the history offset otherwise.
 func TestBottom(t *testing.T) {
+	t.Parallel()
 	h := newFakeHost()
 	term := vt.New(80, 24, 100)
 	for i := 0; i < 30; i++ {

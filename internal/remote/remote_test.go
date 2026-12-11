@@ -190,6 +190,7 @@ func waitFor(t *testing.T, what string, d time.Duration, ok func() bool) {
 }
 
 func TestDisabledListensNowhere(t *testing.T) {
+	t.Parallel()
 	r, cfg := newTestServer(t, testRemoteOpts{})
 	if r.State().Enabled {
 		t.Fatal("enabled right after New")
@@ -209,6 +210,7 @@ func TestDisabledListensNowhere(t *testing.T) {
 }
 
 func TestEnableServesHandshake(t *testing.T) {
+	t.Parallel()
 	r, cfg := newTestServer(t, testRemoteOpts{})
 	addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -241,6 +243,7 @@ func TestEnableServesHandshake(t *testing.T) {
 }
 
 func TestOriginRefused(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -255,6 +258,7 @@ func TestOriginRefused(t *testing.T) {
 }
 
 func TestPinnedHashMismatchFails(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -271,6 +275,7 @@ func TestPinnedHashMismatchFails(t *testing.T) {
 }
 
 func TestIdleOff(t *testing.T) {
+	t.Parallel()
 	r, cfg := newTestServer(t, testRemoteOpts{idleOff: 200 * time.Millisecond})
 	start := time.Now()
 	if err := r.Enable(); err != nil {
@@ -286,6 +291,7 @@ func TestIdleOff(t *testing.T) {
 }
 
 func TestRescanPicksNewAddress(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	a := netip.MustParseAddr("127.0.0.1")
 	b := netip.MustParseAddr("127.0.0.2")
@@ -328,6 +334,7 @@ func TestRescanPicksNewAddress(t *testing.T) {
 }
 
 func TestRescanSkipsIneligible(t *testing.T) {
+	t.Parallel()
 	lister := func() []netip.Addr {
 		return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("0.0.0.0"), netip.MustParseAddr("::")}
 	}
@@ -344,6 +351,7 @@ func TestRescanSkipsIneligible(t *testing.T) {
 }
 
 func TestEligibleAddr(t *testing.T) {
+	t.Parallel()
 	for s, want := range map[string]bool{
 		"10.1.2.3": true, "172.16.0.1": true, "172.31.255.255": true, "172.32.0.1": false,
 		"192.168.1.1": true, "100.64.0.1": true, "100.127.255.255": true, "100.128.0.1": false,
@@ -363,6 +371,7 @@ func TestEligibleAddr(t *testing.T) {
 // Tailscale's CGNAT range is listened on only from a Tailscale interface:
 // a carrier's CGNAT WAN interface carries the same kind of address.
 func TestListenableOnInterface(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		ifc, addr string
 		want      bool
@@ -389,6 +398,7 @@ func TestListenableOnInterface(t *testing.T) {
 // The sockets hand out QUIC connections only once their handshake is
 // complete (no 0-RTT): nothing reaches the source check half open.
 func TestSocketsNotEarly(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	if err := r.Enable(); err != nil {
 		t.Fatal(err)
@@ -409,6 +419,7 @@ func TestSocketsNotEarly(t *testing.T) {
 }
 
 func TestPagePolicy(t *testing.T) {
+	t.Parallel()
 	r, cfg := newTestServer(t, testRemoteOpts{})
 	if err := r.Enable(); err != nil {
 		t.Fatal(err)
@@ -512,6 +523,7 @@ func authBad(t *testing.T, r *Remote, d testDevice) {
 }
 
 func TestLogRecordsOutcomes(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -538,6 +550,7 @@ func TestLogRecordsOutcomes(t *testing.T) {
 }
 
 func TestLogTrimmed(t *testing.T) {
+	t.Parallel()
 	r, cfg := newTestServer(t, testRemoteOpts{})
 	for i := range 2001 {
 		r.logLine("?", netip.MustParseAddr("192.168.1.2"), fmt.Sprintf("refused%d", i))
@@ -560,6 +573,7 @@ func TestLogTrimmed(t *testing.T) {
 }
 
 func TestRateLimit(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -585,6 +599,7 @@ func TestRateLimit(t *testing.T) {
 }
 
 func TestPreAuthPerIPCap(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -631,6 +646,7 @@ func TestPreAuthPerIPCap(t *testing.T) {
 }
 
 func TestLimiter(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	l := newLimiter(func() time.Time { return now })
 	ip := netip.MustParseAddr("192.168.1.9")
@@ -688,6 +704,7 @@ func TestLimiter(t *testing.T) {
 }
 
 func TestRevokeCutsConnection(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -719,6 +736,7 @@ func TestRevokeCutsConnection(t *testing.T) {
 }
 
 func TestDisableClosesConnectionsAndResumes(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -754,6 +772,7 @@ func TestDisableClosesConnectionsAndResumes(t *testing.T) {
 }
 
 func TestStartPairingState(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	changed := make(chan struct{}, 16)
 	r.OnChange(func() {
@@ -816,6 +835,7 @@ func TestStartPairingState(t *testing.T) {
 }
 
 func TestRegenerateForgetsEverything(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -860,6 +880,7 @@ func decodePayload(s string) (qrPayload, error) {
 }
 
 func TestAuthedSlotReleased(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -876,6 +897,7 @@ func TestAuthedSlotReleased(t *testing.T) {
 }
 
 func TestIdleOffWaitsForConnectedPhone(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{idleOff: 200 * time.Millisecond})
 	d := addTestDevice(t, r, "d1")
 	if err := r.Enable(); err != nil {
@@ -910,6 +932,7 @@ func closedWithin(c *quic.Conn, d time.Duration) bool {
 }
 
 func TestQUICPerIPCap(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	r.cfg.connectTimeout = time.Minute
 	if err := r.Enable(); err != nil {
@@ -965,6 +988,7 @@ func TestQUICPerIPCap(t *testing.T) {
 }
 
 func TestQUICWithoutConnectClosed(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	r.cfg.connectTimeout = 300 * time.Millisecond
 	d := addTestDevice(t, r, "d1")
@@ -994,6 +1018,7 @@ func TestQUICWithoutConnectClosed(t *testing.T) {
 }
 
 func TestNonPrivateNotTracked(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	l := newLimiter(func() time.Time { return now })
 	r := &Remote{}
@@ -1018,6 +1043,7 @@ func TestNonPrivateNotTracked(t *testing.T) {
 // off, so a hot restart only re-enables what was really on (an idle-off
 // just before Close is not undone).
 func TestCloseReportsEnabled(t *testing.T) {
+	t.Parallel()
 	r, cfg := newTestServer(t, testRemoteOpts{})
 	if r.Close() {
 		t.Fatal("Close of a disabled server reported it on")
@@ -1039,6 +1065,7 @@ func TestCloseReportsEnabled(t *testing.T) {
 // Safari sends nothing until the server grants WebTransport flow-control
 // credit: the server SETTINGS must carry it.
 func TestWebTransportFlowControlSettings(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	if err := r.Enable(); err != nil {
 		t.Fatal(err)
@@ -1078,6 +1105,7 @@ func TestWebTransportFlowControlSettings(t *testing.T) {
 // TestPageSocket: on Linux the page is also served on a Unix socket only the
 // user can reach, gone when remote control turns off.
 func TestPageSocket(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux only")
 	}
@@ -1121,6 +1149,7 @@ func TestPageSocket(t *testing.T) {
 }
 
 func TestPageSocketPerOS(t *testing.T) {
+	t.Parallel()
 	got := Config{Dir: "/x"}.PageSocket()
 	if want := map[bool]string{true: "/x/page.sock", false: ""}[runtime.GOOS == "linux"]; got != want {
 		t.Fatalf("PageSocket = %q, want %q on %s", got, want, runtime.GOOS)

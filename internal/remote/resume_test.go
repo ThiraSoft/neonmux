@@ -32,6 +32,7 @@ func signResumeChallenge(t *testing.T, key *ecdsa.PrivateKey, challenge []byte) 
 }
 
 func TestResumeWindow(t *testing.T) {
+	t.Parallel()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("failed to generate P-256 key: %v", err)
@@ -124,6 +125,7 @@ func TestResumeWindow(t *testing.T) {
 }
 
 func TestResumesEdgeCases(t *testing.T) {
+	t.Parallel()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
@@ -183,6 +185,7 @@ func TestResumesEdgeCases(t *testing.T) {
 }
 
 func TestResumeConnectionCount(t *testing.T) {
+	t.Parallel()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
@@ -234,6 +237,7 @@ func TestResumeConnectionCount(t *testing.T) {
 }
 
 func TestResumeIssueReplacesPreviousKey(t *testing.T) {
+	t.Parallel()
 	key1, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -283,6 +287,7 @@ func TestResumeIssueReplacesPreviousKey(t *testing.T) {
 }
 
 func TestResumePurgesExpired(t *testing.T) {
+	t.Parallel()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -326,6 +331,7 @@ func TestResumePurgesExpired(t *testing.T) {
 }
 
 func TestResumeConnSequence(t *testing.T) {
+	t.Parallel()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
@@ -367,6 +373,7 @@ func TestResumeConnSequence(t *testing.T) {
 }
 
 func TestResumesConcurrent(t *testing.T) {
+	t.Parallel()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)

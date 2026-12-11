@@ -86,6 +86,7 @@ func decryptPush(t *testing.T, body []byte, k phoneKeys) []byte {
 }
 
 func TestEncryptPushRoundTrip(t *testing.T) {
+	t.Parallel()
 	k := newPhoneKeys(t)
 	body, err := encryptPush([]byte("a secret"), k.ua.PublicKey().Bytes(), k.auth)
 	if err != nil {
@@ -100,6 +101,7 @@ func TestEncryptPushRoundTrip(t *testing.T) {
 }
 
 func TestVapidAuth(t *testing.T) {
+	t.Parallel()
 	k := newPhoneKeys(t)
 	now := time.Now()
 	h, err := vapidAuth("https://web.push.apple.com/abc?x=1", k.vapidPub, k.vapidPriv, now)
@@ -141,6 +143,7 @@ func TestVapidAuth(t *testing.T) {
 }
 
 func TestPushSubChecks(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	k, other := newPhoneKeys(t), newPhoneKeys(t)
 	good := "https://web.push.apple.com/x"
@@ -177,6 +180,7 @@ func TestPushSubChecks(t *testing.T) {
 }
 
 func TestPushStoreOnDisk(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -259,6 +263,7 @@ func addDevice(t *testing.T, r *Remote, id string) {
 }
 
 func TestPushScan(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	host := &activeHost{fakeHost: r.host.(*fakeHost)}
 	r.host = host
@@ -332,6 +337,7 @@ func TestPushScan(t *testing.T) {
 }
 
 func TestPushForgottenWithDevice(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	addDevice(t, r, "phone")
 	k := newPhoneKeys(t)
@@ -348,6 +354,7 @@ func TestPushForgottenWithDevice(t *testing.T) {
 
 // A handshake is counted as soon as it starts, even one that goes no further.
 func TestHandshakesCounted(t *testing.T) {
+	t.Parallel()
 	r, cfg := newTestServer(t, testRemoteOpts{})
 	if err := r.Enable(); err != nil {
 		t.Fatal(err)
@@ -371,6 +378,7 @@ func TestHandshakesCounted(t *testing.T) {
 // An agent asking for a notification gets it even with someone at the
 // machine and the app open on the phone.
 func TestPushOnDemand(t *testing.T) {
+	t.Parallel()
 	r, _ := newTestServer(t, testRemoteOpts{})
 	ctx := context.Background()
 	if _, err := r.Push(ctx, SessionInfo{Key: "k"}, "done"); err == nil || errors.Is(err, ErrNoPhone) {
