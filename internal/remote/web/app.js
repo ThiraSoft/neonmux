@@ -441,6 +441,7 @@ function carAnimate() {
   if (mic.dataset.phase === phase) return;
   mic.dataset.phase = phase;
   mic.className = 'mic ' + phase;
+  if (!S.recording) mic.setAttribute('aria-label', phase === 'speaking' ? 'Stop' : 'Talk');
 }
 
 // heardSend types what was understood into the agent: the second tap on
@@ -512,6 +513,15 @@ function carStop(tell = true) {
   $('t-car-panel').hidden = true;
   $('t-car').setAttribute('aria-pressed', 'false');
   carStatus('');
+}
+
+// voiceStop is the microphone as a stop button, while the agent speaks: the
+// answer stops for good (the daemon keeps quiet until the next message).
+function voiceStop() {
+  if (!S.car) return;
+  if (S.player) S.player.stop();
+  send(T.Voice, { pane: S.car, stop: true });
+  carAnimate();
 }
 
 function micUI() {
@@ -1839,7 +1849,11 @@ function wireUI() {
     setCarWanted(S.key, true);
     carStart();
   });
-  $('t-mic').addEventListener('click', () => { if (S.recording) micSend(); else micStart(); });
+  $('t-mic').addEventListener('click', () => {
+    if (S.recording) micSend();
+    else if ($('t-mic').dataset.phase === 'speaking') voiceStop();
+    else micStart();
+  });
   $('t-mic-cancel').addEventListener('click', () => micCancel());
   $('t-car-exit').addEventListener('click', () => {
     // Left on purpose: it does not come back with the next connection.

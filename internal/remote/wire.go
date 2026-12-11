@@ -201,6 +201,7 @@ type VoiceMsg struct {
 	Pane string `json:"pane"`
 	On   bool   `json:"on"`
 	Skip bool   `json:"skip,omitempty"`
+	Stop bool   `json:"stop,omitempty"` // stop the answer being said, and the rest of it
 }
 
 // RecordMsg is piece Seq (from 0) of recording ID, a WAV file; Last ends it

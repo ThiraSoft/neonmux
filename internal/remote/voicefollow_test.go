@@ -419,7 +419,7 @@ func TestFollowVoiceDown(t *testing.T) {
 	}
 }
 
-func TestFollowFlush(t *testing.T) {
+func TestFollowHush(t *testing.T) {
 	g := newFollowRig(t)
 	hold := make(chan struct{})
 	g.svc.mu.Lock()
@@ -428,7 +428,7 @@ func TestFollowFlush(t *testing.T) {
 	g.chat.add("a1", "assistant", "Un. Deux. Trois.")
 	g.f.poll()
 	waitAsked(t, g.svc, 1)
-	g.f.flush()
+	g.f.hush()
 	close(hold)
 	g.out.quiet(t, 0)
 	g.out.mu.Lock()
@@ -437,12 +437,28 @@ func TestFollowFlush(t *testing.T) {
 	if stops != 1 || at[0] != 1 {
 		t.Fatalf("%d stops, naming %v; want 1 naming sentence 1", stops, at)
 	}
-	// What comes after the flush is said.
-	g.chat.add("a2", "assistant", "Après.")
+	// The rest of that answer is not wanted: silence until the user's next
+	// message, whose answer is said.
+	g.chat.add("a2", "assistant", "Suite.")
+	g.f.poll()
+	g.out.quiet(t, 0)
+	g.chat.add("u2", "user", "Autre chose ?")
+	g.chat.add("a3", "assistant", "Après.")
 	g.f.poll()
 	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"Après."}) {
 		t.Fatalf("said %q", got)
 	}
+}
+
+// The hush holds over several polls of the same answer.
+func TestFollowHushHolds(t *testing.T) {
+	g := newFollowRig(t)
+	g.f.hush()
+	g.chat.add("a1", "assistant", "Suite.")
+	g.f.poll()
+	g.chat.add("a2", "assistant", "Encore la suite.")
+	g.f.poll()
+	g.out.quiet(t, 0)
 }
 
 func TestFollowSkip(t *testing.T) {

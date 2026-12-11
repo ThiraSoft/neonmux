@@ -1493,6 +1493,10 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					if f := r.follower(authedDeviceID); f != nil {
 						f.skip()
 					}
+				case vm.Stop:
+					if f := r.follower(authedDeviceID); f != nil {
+						f.hush()
+					}
 				case vm.On:
 					r.voiceOn(authedDeviceID, vm.Pane, phoneVoice)
 				default:
@@ -1516,7 +1520,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					}
 					rec.drop() // a new recording replaces one never finished
 					rec = &recording{id: rm.ID, isLive: rm.Live}
-					f.flush() // the phone stopped playing to listen
+					f.hush() // the phone stopped playing to listen: the rest is not wanted
 					if rm.Live && r.voiceSvc != nil {
 						// The words understood so far go to the phone as
 						// they come; partial never runs after Abort or

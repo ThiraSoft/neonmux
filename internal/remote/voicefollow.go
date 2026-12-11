@@ -57,6 +57,7 @@ type voiceFollower struct {
 	cancel     context.CancelFunc
 	seq        uint32
 	down       bool // "down" was sent, and nothing was said since
+	hushed     bool // the answer being said was stopped: silent until the next user message
 	closed     bool
 	stopTick   chan struct{}
 
@@ -132,10 +133,14 @@ func (f *voiceFollower) skip() {
 	}
 }
 
-// flush drops everything left to say and tells the phone to stop playing.
-func (f *voiceFollower) flush() {
+// hush stops the answer being said for good: what is left to say is
+// dropped, the phone stops playing, and the rest of that answer stays
+// silent until the user's next message (the phone's stop, or its
+// microphone).
+func (f *voiceFollower) hush() {
 	f.mu.Lock()
 	f.sentences, f.announces = nil, nil
+	f.hushed = true
 	if f.cancel != nil {
 		f.cancel()
 	}
@@ -215,6 +220,10 @@ func (f *voiceFollower) pollChat() {
 	}
 	var say []string
 	seen := make(map[string]bool, len(list))
+	f.mu.Lock()
+	hushed := f.hushed
+	f.mu.Unlock()
+	sawUser := false
 	for _, e := range list {
 		seen[e.ID] = true
 		if f.seen[e.ID] {
@@ -223,15 +232,24 @@ func (f *voiceFollower) pollChat() {
 		switch e.Role {
 		case "user":
 			f.full = f.deps.reg.turn(f.pane, e.ID)
+			hushed, sawUser = false, true
 		case "assistant":
-			say = append(say, sentences(spokenText(e.Text, f.full))...)
+			if !hushed {
+				say = append(say, sentences(spokenText(e.Text, f.full))...)
+			}
 		}
 	}
 	f.seen = seen
+	f.mu.Lock()
+	if sawUser {
+		f.hushed = false
+	} else if f.hushed {
+		say = nil // hushed while this poll read the transcript
+	}
 	if len(say) == 0 {
+		f.mu.Unlock()
 		return
 	}
-	f.mu.Lock()
 	f.sentences = append(f.sentences, say...)
 	f.wake.Broadcast()
 	f.mu.Unlock()

@@ -401,3 +401,19 @@ func TestRecordRefusedWhileBlocked(t *testing.T) {
 		t.Fatalf("pane got %q", in)
 	}
 }
+
+// The phone's stop button stops the answer being said.
+func TestVoiceStop(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", Stop: true})
+	readUntil(t, c, wVoiceStop, wError)
+	f := g.r.follower("dev-voice")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.hushed {
+		t.Fatal("stop did not hush the follower")
+	}
+}
