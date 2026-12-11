@@ -414,8 +414,6 @@ function setCarWanted(key, on) {
 
 function carStatus(text) { $('t-car-status').textContent = text; }
 
-const CAR_PHASE = { listening: 'Je t\'écoute', sending: 'Transcription', speaking: 'Lecture', thinking: 'Claude travaille' };
-
 // carAnimate shows what the car mode is doing (voice.js carPhase).
 function carAnimate() {
   const s = S.sessions.find(x => x.key === S.car);
@@ -429,7 +427,6 @@ function carAnimate() {
   if (mic.dataset.phase === phase) return;
   mic.dataset.phase = phase;
   mic.className = 'mic ' + phase;
-  $('t-car-phase').textContent = CAR_PHASE[phase] || '';
 }
 
 // heardShow puts what was understood on screen, to send or drop: nothing
@@ -450,7 +447,6 @@ function heardSend() {
   if (!S.heard || !S.car || S.key !== S.car) return;
   send(T.Text, { text: S.heard, enter: true });
   heardShow('');
-  carStatus('Envoyé');
 }
 
 // carStart turns the car mode on for the terminal read. In a tap, it also
@@ -518,7 +514,7 @@ async function micStart() {
   const id = S.recID;
   S.recording = true;
   micUI();
-  carStatus('Écoute…');
+  carStatus('');
   send(T.Record, { id, seq: 0 });
   try {
     await S.recorder.start();

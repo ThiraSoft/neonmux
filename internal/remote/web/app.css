@@ -362,7 +362,6 @@ button:active { filter: brightness(1.3); }
 /* What the car mode is doing, on the microphone itself: ripples while it
    listens, an arc turning around it while it sends or the agent works, the
    circle wobbling while it speaks. */
-.car-phase { min-height: 1em; color: var(--dim); font: 14px/1 system-ui, -apple-system, sans-serif; }
 .mic { position: relative; overflow: visible; }
 .mic::before, .mic::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; pointer-events: none; opacity: 0; }
 .mic.sending::before, .mic.thinking::before {
