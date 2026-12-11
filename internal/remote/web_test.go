@@ -31,6 +31,9 @@ var forbiddenSinks = []*regexp.Regexp{
 // The only URL assignments allowed, all literal, per file.
 var allowedSinks = map[string][]string{
 	"web/pair.js": {"s.src = '/vendor/jsQR.js'"},
+	// markdown-it's parser states keep their source text in a field named
+	// src: strings, not URLs.
+	"web/vendor/markdown-it.mjs": {"this.src = e,", "e.src = t;"},
 }
 
 func TestWebNoDOMSinks(t *testing.T) {
