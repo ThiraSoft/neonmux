@@ -10,7 +10,7 @@ import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
-import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel } from './ui.js';
+import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks } from './ui.js';
 
 const RESUME_WINDOW = 5 * 60 * 1000 - 15000; // resume.go: 5 min after the last disconnect
 const RESUME_LIFE = 12 * 3600 * 1000 - 60000; // resume.go: 12 h after issue
@@ -44,6 +44,7 @@ const S = {
   retryTimer: 0,
   attempt: 0,        // bumps on every connect, so stale attempts give up
   veiled: false,     // the terminal is hidden until the next authentication
+  reading: null,     // the terminal whose conversation the reading view shows
   authing: 0,        // a WebAuthn call is running: ignore visibility changes
   hiddenTimer: 0,
   pairing: null,
@@ -267,6 +268,7 @@ function withAuth(f) {
 
 function closeConn() {
   newTermOver();
+  stopReading(false);
   clearTimeout(S.retryTimer);
   clearInterval(S.seenTimer);
   S.attempt++;
@@ -296,6 +298,10 @@ function send(type, msg) {
 // scrolled, or while a full-screen program was scrolled up from here: its
 // own position is not in the frame.
 function bottomButton() {
+  if (S.reading) {
+    $('t-bottom').classList.toggle('shown', !chatAtBottom());
+    return;
+  }
   const sc = S.term && S.term.screen;
   const up = !!S.key && !!sc && (sc.offset > 0 || (S.term.appScroll() && S.wheelUp > 0));
   $('t-bottom').classList.toggle('shown', up);
@@ -314,6 +320,78 @@ function title() {
   const pos = panePosition(S.sessions, S.key);
   $('t-pos').textContent = pos;
   $('t-pos').hidden = !pos;
+  $('t-read').disabled = !S.reading && !chatAvailable(S.sessions, S.key);
+}
+
+// ---- the reading view: the conversation of the terminal's agent, its
+// markdown rendered, in place of the terminal. The keys still go to the
+// terminal. md.js is loaded the first time.
+
+let mdLoad = null;
+
+function chatAtBottom() {
+  const c = $('t-chat');
+  return c.scrollHeight - c.scrollTop - c.clientHeight < 40;
+}
+
+function startReading() {
+  if (!S.key || !S.conn || S.veiled) return;
+  S.reading = S.key;
+  $('t-chat').replaceChildren();
+  $('t-chat').hidden = false;
+  $('band').classList.add('reading');
+  $('t-read').setAttribute('aria-pressed', 'true');
+  send(T.Reading, { pane: S.key, on: true });
+  bottomButton();
+  title();
+}
+
+// stopReading goes back to the terminal; tell says whether the daemon still
+// has to hear it (not when the connection is gone).
+function stopReading(tell = true) {
+  if (!S.reading) return;
+  if (tell && S.conn) send(T.Reading, { pane: S.reading, on: false });
+  S.reading = null;
+  $('t-chat').hidden = true;
+  $('t-chat').replaceChildren();
+  $('band').classList.remove('reading');
+  $('t-read').setAttribute('aria-pressed', 'false');
+  bottomButton();
+  title();
+}
+
+async function showChat(msg) {
+  if (!S.reading || !msg || msg.pane !== S.reading) return;
+  mdLoad = mdLoad || import('./md.js');
+  let md;
+  try {
+    md = await mdLoad;
+  } catch {
+    mdLoad = null;
+    return;
+  }
+  if (msg.pane !== S.reading) return;
+  const c = $('t-chat');
+  const follow = !c.childElementCount || chatAtBottom();
+  const top = c.scrollTop;
+  const blocks = [];
+  if (typeof msg.error === 'string' && msg.error) {
+    const p = document.createElement('p');
+    p.className = 'chat-error';
+    p.textContent = msg.error;
+    blocks.push(p);
+  }
+  for (const b of chatBlocks(Array.isArray(msg.entries) ? msg.entries : [])) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + b.role;
+    if (b.role === 'tool') div.textContent = b.names.join(' · ');
+    else div.append(md.toDOM(md.mdTree(b.text)));
+    blocks.push(div);
+  }
+  c.replaceChildren(...blocks);
+  if (follow) c.scrollTop = c.scrollHeight;
+  else c.scrollTop = top;
+  bottomButton();
 }
 
 // ---- what a waiting agent asks for: a banner for the other terminals, quick
@@ -476,6 +554,7 @@ function syncOffline() {
 // about to ask for Face ID. The list goes too, its names and directories come
 // back with the session.
 function veil() {
+  stopReading();
   S.veiled = true;
   $('band').classList.add('veiled');
   $('sheet').hidden = true;
@@ -799,6 +878,7 @@ function onMessage({ type, msg }) {
   switch (type) {
     case T.Sessions:
       S.sessions = msg && Array.isArray(msg.list) ? msg.list.filter(s => s && typeof s.key === 'string') : [];
+      if (S.reading && !chatAvailable(S.sessions, S.reading)) stopReading();
       title();
       refreshAgent();
       if (!$('sheet').hidden) drawSessions();
@@ -820,6 +900,9 @@ function onMessage({ type, msg }) {
       break;
     case T.Image:
       if (msg) S.term.setImage(msg);
+      break;
+    case T.Chat:
+      showChat(msg);
       break;
     case T.Exited:
       S.key = null;
@@ -921,6 +1004,7 @@ function themeChrome(msg) {
 // does not resize each one of them.
 function watch(key, { peek = false } = {}) {
   clearTimeout(S.takeTimer);
+  if (S.reading && S.reading !== key) stopReading();
   S.key = key;
   S.term.setSession(key);
   if (S.machine) {
@@ -1381,10 +1465,21 @@ function wireUI() {
     $('t-bottom').addEventListener(ev, e => e.stopPropagation());
   }
   $('t-bottom').addEventListener('click', () => {
+    if (S.reading) {
+      const c = $('t-chat');
+      c.scrollTo({ top: c.scrollHeight, behavior: 'smooth' });
+      return;
+    }
     send(T.Bottom, { steps: S.wheelUp });
     S.wheelUp = 0;
     bottomButton();
   });
+  $('t-read').addEventListener('click', () => (S.reading ? stopReading() : startReading()));
+  // The band's gestures would cancel the view's touches: it scrolls natively.
+  for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+    $('t-chat').addEventListener(ev, e => e.stopPropagation());
+  }
+  $('t-chat').addEventListener('scroll', bottomButton, { passive: true });
   $('t-copy').addEventListener('click', () => {
     if (!S.veiled && navigator.clipboard) navigator.clipboard.writeText(S.term.text()).catch(() => {});
   });

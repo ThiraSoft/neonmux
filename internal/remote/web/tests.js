@@ -12,7 +12,7 @@ import { signThenSend } from './deliver.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails, ago } from './machines.js';
 import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnder, fitPan, selectedLines } from './term.js';
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
-import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel } from './ui.js';
+import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks } from './ui.js';
 import { mdTree, toDOM } from './md.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
@@ -730,6 +730,20 @@ export async function run(log) {
     check('schedule: no list, no jobs', paneJobs(undefined, 'k1').mine.length === 0);
     check('schedule: countdown', fmtIn(42.7) === '42s' && fmtIn(600) === '10m' && fmtIn(3900) === '1h05m' && fmtIn(7200) === '2h' && fmtIn(-5) === '0s');
     check('schedule: agent names', appLabel('claude') === 'Claude' && appLabel('agy') === 'Antigravity' && appLabel('x') === 'Agent');
+  }
+
+  // ---- the reading view
+  {
+    const list = [{ key: 'a', chat: 'claude' }, { key: 'b' }, { key: 'c', chat: '' }];
+    check('reading: a chat to read', chatAvailable(list, 'a') && !chatAvailable(list, 'b') && !chatAvailable(list, 'c') && !chatAvailable(list, 'z') && !chatAvailable(undefined, 'a'));
+    const blocks = chatBlocks([
+      { id: '1', role: 'user', text: 'go' }, { id: '2', role: 'tool', text: 'Read' }, { id: '3', role: 'tool', text: 'Bash' },
+      { id: '4', role: 'assistant', text: 'done' }, { id: '5', role: 'tool', text: 'Edit' }, null, { id: '6', role: 'user' },
+    ]);
+    check('reading: tool calls in a row make one line', same(blocks, [
+      { role: 'user', id: '1', text: 'go' }, { role: 'tool', id: '2', names: ['Read', 'Bash'] },
+      { role: 'assistant', id: '4', text: 'done' }, { role: 'tool', id: '5', names: ['Edit'] },
+    ]), JSON.stringify(blocks));
   }
 
   // ---- markdown

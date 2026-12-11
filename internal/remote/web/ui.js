@@ -253,6 +253,30 @@ export function fmtIn(sec) {
 }
 
 // appLabel names the agent a usage limit came from.
+// chatAvailable says whether the phone can read the conversation of the
+// agent in that terminal: the daemon names it in the session's chat.
+export function chatAvailable(sessions, key) {
+  const s = (sessions || []).find(x => x && x.key === key);
+  return !!(s && typeof s.chat === 'string' && s.chat);
+}
+
+// chatBlocks groups a chat's entries for the reading view: the tool calls
+// in a row make one line of their names, the rest one block each.
+export function chatBlocks(entries) {
+  const out = [];
+  for (const e of entries || []) {
+    if (!e || typeof e.text !== 'string') continue;
+    if (e.role === 'tool') {
+      const last = out[out.length - 1];
+      if (last && last.role === 'tool') last.names.push(e.text);
+      else out.push({ role: 'tool', id: e.id, names: [e.text] });
+      continue;
+    }
+    out.push({ role: e.role === 'user' ? 'user' : 'assistant', id: e.id, text: e.text });
+  }
+  return out;
+}
+
 export function appLabel(app) {
   return { claude: 'Claude', agy: 'Antigravity' }[app] || 'Agent';
 }
