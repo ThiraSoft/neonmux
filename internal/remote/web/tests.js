@@ -13,10 +13,22 @@ import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeC
 import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnder, fitPan, selectedLines } from './term.js';
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel } from './ui.js';
+import { mdTree, toDOM } from './md.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Nodes of a tree with that tag, wherever they are.
+const byTag = (nodes, tag) => {
+  const out = [];
+  for (const n of nodes || []) {
+    if (typeof n !== 'string') {
+      if (n.tag === tag) out.push(n);
+      out.push(...byTag(n.children, tag));
+    }
+  }
+  return out;
+};
 
 export async function run(log) {
   let pass = 0, fail = 0;
@@ -718,6 +730,49 @@ export async function run(log) {
     check('schedule: no list, no jobs', paneJobs(undefined, 'k1').mine.length === 0);
     check('schedule: countdown', fmtIn(42.7) === '42s' && fmtIn(600) === '10m' && fmtIn(3900) === '1h05m' && fmtIn(7200) === '2h' && fmtIn(-5) === '0s');
     check('schedule: agent names', appLabel('claude') === 'Claude' && appLabel('agy') === 'Antigravity' && appLabel('x') === 'Agent');
+  }
+
+  // ---- markdown
+  {
+    check('markdown: a heading', same(mdTree('# T'), [{ tag: 'h1', attrs: {}, children: ['T'] }]));
+    check('markdown: bold and inline code in a paragraph',
+      same(mdTree('a **b** `c`'), [{ tag: 'p', attrs: {}, children: ['a ', { tag: 'strong', attrs: {}, children: ['b'] }, ' ', { tag: 'code', attrs: {}, children: ['c'] }] }]),
+      JSON.stringify(mdTree('a **b** `c`')));
+    check('markdown: a fenced block, its language as a class',
+      same(mdTree('```go\nx := 1\n```'), [{ tag: 'pre', attrs: {}, children: [{ tag: 'code', attrs: { class: 'lang-go' }, children: ['x := 1\n'] }] }]),
+      JSON.stringify(mdTree('```go\nx := 1\n```')));
+    const raw = mdTree('<b>x</b>');
+    check('markdown: HTML stays text', JSON.stringify(raw).includes('<b>x</b>') && byTag(raw, 'b').length === 0, JSON.stringify(raw));
+    const js = mdTree('[x](javascript:alert(1))');
+    check('markdown: no href on a link that is not http(s)', byTag(js, 'a').every(a => !a.attrs.href), JSON.stringify(js));
+    const ok = byTag(mdTree('[x](https://e.org)'), 'a');
+    check('markdown: an http link keeps its href', ok.length === 1 && same(ok[0].attrs, { href: 'https://e.org' }) && same(ok[0].children, ['x']), JSON.stringify(ok));
+    const ftp = byTag(mdTree('[x](ftp://e.org)'), 'a');
+    check('markdown: another scheme shows its text alone', ftp.length === 1 && same(ftp[0].attrs, {}), JSON.stringify(ftp));
+    const img = mdTree('![alt](https://e.org/i.png)');
+    check('markdown: an image becomes its alt text', byTag(img, 'img').length === 0 && JSON.stringify(img).includes('alt'), JSON.stringify(img));
+    const table = mdTree('| a | b |\n|---|---|\n| 1 | 2 |');
+    const cells = (tag, text) => byTag(table, tag).map(c => c.children.join()).join() === text;
+    check('markdown: a table, header and rows', byTag(table, 'table').length === 1 && byTag(table, 'thead').length === 1 &&
+      byTag(table, 'tbody').length === 1 && cells('th', 'a,b') && cells('td', '1,2'), JSON.stringify(table));
+    check('markdown: a soft break is a space', same(mdTree('l1\nl2'), [{ tag: 'p', attrs: {}, children: ['l1', ' ', 'l2'] }]), JSON.stringify(mdTree('l1\nl2')));
+    check('markdown: a tight list holds its text without paragraphs',
+      same(mdTree('- a\n- **b**'), [{ tag: 'ul', attrs: {}, children: [{ tag: 'li', attrs: {}, children: ['a'] }, { tag: 'li', attrs: {}, children: [{ tag: 'strong', attrs: {}, children: ['b'] }] }] }]),
+      JSON.stringify(mdTree('- a\n- **b**')));
+    check('markdown: two spaces end the line with a br', byTag(mdTree('a  \nb'), 'br').length === 1, JSON.stringify(mdTree('a  \nb')));
+
+    // The smallest document toDOM can build in.
+    const fake = {
+      createElement(tag) { return { tagName: tag, attrs: {}, children: [], setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { this.children.push(c); } }; },
+      createTextNode(text) { return { text }; },
+      createDocumentFragment() { return { children: [], appendChild(c) { this.children.push(c); } }; },
+    };
+    const frag = toDOM(mdTree('[x](https://e.org) [y](ftp://e.org)'), fake);
+    const p = frag.children.find(c => c.tagName === 'p');
+    const links = p ? p.children.filter(c => c.tagName === 'a') : [];
+    check('markdown: toDOM builds the elements, only https gets an href', links.length === 2 &&
+      links[0].attrs.href === 'https://e.org' && links[0].attrs.rel === 'noopener noreferrer' && links[0].attrs.target === '_blank' &&
+      links[1].attrs.href === undefined, JSON.stringify(links.map(l => l.attrs)));
   }
 
   return { pass, fail };
