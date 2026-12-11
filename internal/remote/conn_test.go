@@ -37,6 +37,7 @@ type fakeHost struct {
 	newTerms   [][2]int                             // sizes NewTerm was called with
 	watchCalls int
 	jobs       []ScheduleJob
+	fg         map[string]string // Foreground
 }
 
 func newFakeHost() *fakeHost {
@@ -131,6 +132,12 @@ func (h *fakeHost) NewTerm(cols, rows int) (string, error) {
 		return "", errors.New("no new terminal")
 	}
 	return f(cols, rows)
+}
+
+func (h *fakeHost) Foreground(key string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fg[key]
 }
 
 func (h *fakeHost) Palette() Palette {

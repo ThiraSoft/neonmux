@@ -171,6 +171,13 @@ func (h *remoteHost) Terminal(key string) *vt.Terminal {
 	return nil
 }
 
+func (h *remoteHost) Foreground(key string) string {
+	if se := h.s.get(key); se != nil && !se.ephemeral.Load() {
+		return se.s.ForegroundName()
+	}
+	return ""
+}
+
 // Input goes through the ownership rule: w takes the session and its size.
 func (h *remoteHost) Input(key string, w remote.Watcher, b []byte) {
 	se := h.s.get(key)

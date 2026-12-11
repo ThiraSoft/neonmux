@@ -121,3 +121,75 @@ func TestWheelFullScreenApp(t *testing.T) {
 		t.Fatalf("history wheel wrote %q", got)
 	}
 }
+
+// Bottom brings the terminal back to its last line: ctrl+end for Claude
+// Code, which keeps adding lines below, the wheel for any other full-screen
+// program, the history offset otherwise.
+func TestBottom(t *testing.T) {
+	h := newFakeHost()
+	term := vt.New(80, 24, 100)
+	for i := 0; i < 30; i++ {
+		_, _ = term.Write([]byte("line\r\n"))
+	}
+	_, _ = term.Write([]byte("\x1b[?1049h\x1b[?1003h\x1b[?1006h"))
+	h.terms["s1"] = term
+	h.sessions = []SessionInfo{{Key: "s1", Name: "claude"}}
+	h.fg = map[string]string{"s1": "claude"}
+
+	r, _ := setupTestRemote(t, h)
+	origin := "https://host.ts.net"
+	sRw, cRw := net.Pipe()
+	client := &testClient{rw: cRw}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go r.serveConn(ctx, sRw, origin, netip.MustParseAddr("192.168.1.100"))
+	authenticateClient(t, client, r, origin)
+
+	client.writeMsg(t, wWatch, WatchMsg{Key: "s1"})
+	readFrameMsg(t, client)
+
+	wait := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		got := ""
+		for time.Now().Before(deadline) {
+			h.mu.Lock()
+			got = string(h.inputs["s1"])
+			h.mu.Unlock()
+			if len(got) >= len(want) {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		takeInput(h, "s1")
+		if got != want {
+			t.Fatalf("input %q, want %q", got, want)
+		}
+	}
+
+	client.writeMsg(t, wBottom, BottomMsg{Steps: 3})
+	wait("\x1b[1;5F")
+
+	// Another program: the wheel, what the phone counted plus a margin.
+	h.mu.Lock()
+	h.fg["s1"] = "less"
+	h.mu.Unlock()
+	client.writeMsg(t, wBottom, BottomMsg{Steps: 3})
+	want := ""
+	for i := 0; i < 3+bottomMargin; i++ {
+		want += "\x1b[<65;41;13M"
+	}
+	wait(want)
+
+	// Main screen: the history goes back to 0, nothing is written.
+	_, _ = term.Write([]byte("\x1b[?1003l\x1b[?1049l"))
+	client.writeMsg(t, wWheel, WheelMsg{Steps: 2})
+	for f := readFrameMsg(t, client); f.Offset == 0; f = readFrameMsg(t, client) {
+	}
+	client.writeMsg(t, wBottom, BottomMsg{})
+	for f := readFrameMsg(t, client); f.Offset != 0; f = readFrameMsg(t, client) {
+	}
+	if got := takeInput(h, "s1"); got != "" {
+		t.Fatalf("history bottom wrote %q", got)
+	}
+}

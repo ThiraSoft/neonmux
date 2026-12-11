@@ -42,6 +42,7 @@ const (
 	wScheduleCancel uint8 = 30
 	wLimitQuery     uint8 = 31
 	wLimit          uint8 = 32
+	wBottom         uint8 = 33
 )
 
 // wireProto is the protocol version sent in Challenge and version.json.
@@ -162,6 +163,14 @@ type WheelMsg struct {
 	Steps int `json:"steps"`
 	X     int `json:"x"`
 	Y     int `json:"y"`
+}
+
+// BottomMsg brings the watched terminal back to its last line: the history
+// offset to 0, or a full-screen program scrolled back down. Steps is how
+// many wheel notches toward the history the phone sent it since it was last
+// at the bottom.
+type BottomMsg struct {
+	Steps int `json:"steps"`
 }
 
 // NewTermDoneMsg answers NewTerm (empty payload) with the new session,

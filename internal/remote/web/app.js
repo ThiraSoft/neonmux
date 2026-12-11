@@ -66,6 +66,7 @@ const S = {
   jobsTimer: 0,
   limit: null,       // the usage limit the machine saw on the pane (Limit)
   scheduleTimeout: 0,
+  wheelUp: 0,        // wheel notches sent toward the history of a full-screen program
 };
 
 let openScheduleSheet = () => {};
@@ -90,7 +91,11 @@ async function boot() {
   await loadFonts();
   S.term = new Term($('band'), $('screen'), {
     onScroll: offset => send(T.Scroll, { offset }),
-    onWheel: (steps, x, y) => send(T.Wheel, { steps, x, y }),
+    onWheel: (steps, x, y) => {
+      send(T.Wheel, { steps, x, y });
+      S.wheelUp = Math.max(0, S.wheelUp + steps);
+      bottomButton();
+    },
     onNextPane: () => stepPane('next'),
     onPrevPane: () => stepPane('prev'),
     onSelect: showSelection,
@@ -280,7 +285,21 @@ function markSeen(m) {
   store.getResume(m.id).then(r => { if (r) { r.seen = now(); return store.putResume(r); } }).catch(() => {});
 }
 
-function send(type, msg) { if (S.conn) S.conn.send(type, msg); }
+function send(type, msg) {
+  if (!S.conn) return;
+  S.conn.send(type, msg);
+  // A prompt sent brings a full-screen program back to its last line.
+  if (type === T.Text && S.wheelUp) { S.wheelUp = 0; bottomButton(); }
+}
+
+// bottomButton shows the way back to the last line while the history is
+// scrolled, or while a full-screen program was scrolled up from here: its
+// own position is not in the frame.
+function bottomButton() {
+  const sc = S.term && S.term.screen;
+  const up = !!S.key && !!sc && (sc.offset > 0 || (S.term.appScroll() && S.wheelUp > 0));
+  $('t-bottom').classList.toggle('shown', up);
+}
 
 // title says which terminal this is, with the state of its agent and its
 // place in the order of the double tap. The terminal comes first: on a narrow
@@ -795,6 +814,8 @@ function onMessage({ type, msg }) {
       if (msg && S.key) {
         S.term.setFrame(msg);
         agentFrame();
+        if (!S.term.appScroll()) S.wheelUp = 0;
+        bottomButton();
       }
       break;
     case T.Image:
@@ -907,6 +928,8 @@ function watch(key, { peek = false } = {}) {
     store.putMachine(S.machine).catch(() => {});
   }
   S.term.reset();
+  S.wheelUp = 0;
+  bottomButton();
   title();
   refreshAgent();
   if (S.conn) send(T.ScheduleList, {});
@@ -1353,6 +1376,15 @@ function wireUI() {
   $('pair-name').addEventListener('submit', pairContinue);
   $('t-list').addEventListener('click', openSheet);
   $('t-refit').addEventListener('click', () => refit(true));
+  // The band's gestures cancel its touches: the button keeps its own.
+  for (const ev of ['touchstart', 'touchmove', 'touchend']) {
+    $('t-bottom').addEventListener(ev, e => e.stopPropagation());
+  }
+  $('t-bottom').addEventListener('click', () => {
+    send(T.Bottom, { steps: S.wheelUp });
+    S.wheelUp = 0;
+    bottomButton();
+  });
   $('t-copy').addEventListener('click', () => {
     if (!S.veiled && navigator.clipboard) navigator.clipboard.writeText(S.term.text()).catch(() => {});
   });

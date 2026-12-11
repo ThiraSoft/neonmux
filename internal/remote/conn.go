@@ -224,6 +224,14 @@ func frameMsg(screen Screen, full bool, lines []FrameLine) FrameMsg {
 // maxWheelSteps caps the wheel notches of one Wheel message.
 const maxWheelSteps = 10
 
+// maxBottomSteps caps the wheel notches one Bottom sends to a program that
+// is not Claude Code; bottomMargin is added to what the phone counted, for
+// the lines the program printed since.
+const (
+	maxBottomSteps = 500
+	bottomMargin   = 20
+)
+
 // preAuthDeadline is how long a connection may take to authenticate: 60 s,
 // an open pairing included. A phone slower than that to create its passkey
 // sends Pair on a new connection (the nonce of the dead one is accepted
@@ -1209,6 +1217,40 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					scrollOffset = 0
 					fullFrame = true
 					triggerFrame()
+				}
+				if len(b) > 0 {
+					r.host.Input(watchedKey, watcher, b)
+				}
+
+			case wBottom:
+				var bm BottomMsg
+				if err := json.Unmarshal(res.payload, &bm); err != nil || watchedKey == "" {
+					continue
+				}
+				t := r.host.Terminal(watchedKey)
+				if t == nil {
+					continue
+				}
+				if scrollOffset != 0 {
+					scrollOffset = 0
+					fullFrame = true
+					triggerFrame()
+				}
+				modes := t.Modes()
+				if _, app := keys.Wheel(modes, 1, 0, 0); !app {
+					continue
+				}
+				var b []byte
+				if r.host.Foreground(watchedKey) == "claude" {
+					// Claude Code keeps adding lines below: only its own
+					// key lands on the last one.
+					b, _ = keys.EncodeTokens([]string{"ctrl+end"}, modes)
+				} else if bm.Steps > 0 {
+					t.Lock()
+					cols, rows := t.Size()
+					t.Unlock()
+					n := min(bm.Steps+bottomMargin, maxBottomSteps)
+					b, _ = keys.Wheel(modes, -n, cols/2, rows/2)
 				}
 				if len(b) > 0 {
 					r.host.Input(watchedKey, watcher, b)
