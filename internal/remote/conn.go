@@ -1036,9 +1036,9 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "blocked", Text: text})
 				continue
 			}
-			// The phone shows what was understood and sends it as a Text
-			// once the user confirms: a wrong transcription never reaches
-			// the agent.
+			// The phone sends what was understood as a Text: the user saw
+			// the words while saying them and tapped to end the recording
+			// (the cross drops it instead). Nothing is typed from here.
 			_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "heard", Text: text})
 
 		case nt := <-newTermCh:

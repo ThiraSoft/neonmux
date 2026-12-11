@@ -57,7 +57,6 @@ const S = {
   hearing: false,    // the microphone sends sound, not the zeros of its start
   recTimer: 0,
   liveRec: null,     // the recording being sent as it is made (voice.js LiveRecord)
-  heard: '',         // what the daemon understood, shown until sent or dropped
   sending: false,    // a recording went, the daemon has not said what it understood
   animTimer: 0,
   skipTimer: 0,
@@ -416,10 +415,10 @@ function setCarWanted(key, on) {
 
 // carStatus writes the line under the microphone; partial marks words still
 // being heard, shown dimmed until the final text replaces them.
-function carStatus(text, partial = false) {
+function carStatus(text, kind = '') {
   const el = $('t-car-status');
   el.textContent = text;
-  el.classList.toggle('partial', partial && !!text);
+  el.className = 'car-status' + (kind && text ? ' ' + kind : '');
 }
 
 // carAnimate shows what the car mode is doing (voice.js carPhase).
@@ -436,24 +435,14 @@ function carAnimate() {
   mic.className = 'mic ' + phase;
 }
 
-// heardShow puts what was understood on screen, to send or drop: nothing
-// reaches the agent without that tap.
-function heardShow(text) {
-  S.heard = text;
-  carStatus(text);
-  $('t-heard-drop').hidden = $('t-heard-send').hidden = !text;
-  $('t-car-panel').classList.toggle('pending', !!text);
-}
-
-function heardDrop() {
-  if (!S.heard) return;
-  heardShow('');
-}
-
-function heardSend() {
-  if (!S.heard || !S.car || S.key !== S.car) return;
-  send(T.Text, { text: S.heard, enter: true });
-  heardShow('');
+// heardSend types what was understood into the agent: the second tap on
+// the microphone was the confirmation (the words showed while said, and
+// the cross drops them). It stays on screen as what was sent.
+function heardSend(text) {
+  // Not while a new recording is made: that one replaces it.
+  if (!text || !S.car || S.key !== S.car || S.recording) return;
+  send(T.Text, { text, enter: true });
+  carStatus(text, 'sent');
 }
 
 // carStart turns the car mode on for the terminal read. In a tap, it also
@@ -493,7 +482,6 @@ function carStop(tell = true) {
   if (S.player) S.player.stop();
   if (S.awake) S.awake.off();
   clearTimeout(S.skipTimer);
-  heardShow('');
   S.sending = false;
   clearInterval(S.animTimer);
   S.car = null;
@@ -516,7 +504,6 @@ function micUI() {
 async function micStart() {
   if (!S.car || S.recording || !S.recorder) return;
   if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
-  heardShow(''); // said again: the last one is dropped
   S.player.stop();
   S.player.hold();
   S.recID = (S.recID + 1) >>> 0 || 1;
@@ -594,11 +581,11 @@ function voiceStatus(msg) {
   if (!S.car || !msg || typeof msg.kind !== 'string') return;
   if (msg.kind === 'partial') {
     // Late words of a recording dropped or already answered stay hidden.
-    if (partialShown(S) && typeof msg.text === 'string') carStatus(msg.text, true);
+    if (partialShown(S) && typeof msg.text === 'string') carStatus(msg.text, 'partial');
     return;
   }
   if (msg.kind !== 'nohook') S.sending = false;
-  if (msg.kind === 'heard') heardShow(typeof msg.text === 'string' ? msg.text.trim() : '');
+  if (msg.kind === 'heard') heardSend(typeof msg.text === 'string' ? msg.text.trim() : '');
   else if (CAR_STATUS[msg.kind]) carStatus(CAR_STATUS[msg.kind]);
 }
 
@@ -1790,13 +1777,11 @@ function wireUI() {
   });
   $('t-mic').addEventListener('click', () => { if (S.recording) micSend(); else micStart(); });
   $('t-mic-cancel').addEventListener('click', () => micCancel());
-  $('t-heard-send').addEventListener('click', heardSend);
   $('t-car-exit').addEventListener('click', () => {
     // Left on purpose: it does not come back with the next connection.
     setCarWanted(S.car, false);
     carStop();
   });
-  $('t-heard-drop').addEventListener('click', () => { heardDrop(); carStatus(''); });
   // The car mode turned on again without a tap (a reconnection) may find
   // the sound locked: the next touch unlocks it.
   document.addEventListener('touchend', () => {
