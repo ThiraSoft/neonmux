@@ -472,6 +472,7 @@ function carStart() {
   S.awake = S.awake || new Awake();
   S.awake.on();
   $('band').classList.add('car');
+  $('term').classList.add('car');
   $('t-car-panel').hidden = false;
   $('t-car').setAttribute('aria-pressed', 'true');
   carStatus(S.audio ? '' : 'Pas de son sur ce navigateur');
@@ -496,6 +497,7 @@ function carStop(tell = true) {
   S.car = null;
   carAnimate();
   $('band').classList.remove('car');
+  $('term').classList.remove('car');
   $('t-car-panel').hidden = true;
   $('t-car').setAttribute('aria-pressed', 'false');
   carStatus('');
@@ -1779,6 +1781,7 @@ function wireUI() {
   $('t-mic').addEventListener('click', () => { if (S.recording) micSend(); else micStart(); });
   $('t-mic-cancel').addEventListener('click', () => micCancel());
   $('t-heard-send').addEventListener('click', heardSend);
+  $('t-car-exit').addEventListener('click', () => carStop());
   $('t-heard-drop').addEventListener('click', () => { heardDrop(); carStatus(''); });
   // The car mode turned on again without a tap (a reconnection) may find
   // the sound locked: the next touch unlocks it.
