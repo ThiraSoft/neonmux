@@ -437,7 +437,7 @@ function carAnimate() {
 function heardShow(text) {
   S.heard = text;
   carStatus(text);
-  $('t-heard').hidden = !text;
+  $('t-heard-drop').hidden = $('t-heard-send').hidden = !text;
   $('t-car-panel').classList.toggle('pending', !!text);
 }
 

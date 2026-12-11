@@ -90,12 +90,11 @@
     <div id="t-car-panel" class="car-panel" hidden>
       <span id="t-car-phase" class="car-phase"></span>
       <p id="t-car-status" class="car-status" aria-live="polite"></p>
-      <div id="t-heard" class="heard-buttons" hidden>
-        <button id="t-heard-drop" type="button">Annuler</button>
-        <button id="t-heard-send" type="button" class="primary">Envoyer</button>
-      </div>
       <div class="car-buttons">
-        <button id="t-mic-cancel" type="button" class="mic-cancel" hidden>Annuler</button>
+        <div class="car-left">
+          <button id="t-mic-cancel" type="button" class="mic-cancel" hidden>Annuler</button>
+          <button id="t-heard-drop" type="button" class="heard" hidden>Annuler</button>
+        </div>
         <button id="t-mic" type="button" class="mic" aria-label="Talk" aria-pressed="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="9" y="3" width="6" height="11" rx="3"></rect>
@@ -103,6 +102,9 @@
             <path d="M12 18v3"></path>
           </svg>
         </button>
+        <div class="car-right">
+          <button id="t-heard-send" type="button" class="heard primary" hidden>Envoyer</button>
+        </div>
       </div>
     </div>
     <div id="t-hint" class="toast" hidden></div>
