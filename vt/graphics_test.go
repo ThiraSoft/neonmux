@@ -277,11 +277,13 @@ func TestTransmitChunked(t *testing.T) {
 	pngBytes := createTestPNG(3, 2)
 	b64 := base64.StdEncoding.EncodeToString(pngBytes)
 
-	// Split into 3 chunks
+	// Split into 3 chunks. Every chunk but the last is a multiple of 4 bytes,
+	// as the protocol wants: the PNG's size depends on the Go version, and a
+	// split at n/3 fell inside a base64 quantum with some.
 	n := len(b64)
-	c1 := b64[:n/3]
-	c2 := b64[n/3 : 2*n/3]
-	c3 := b64[2*n/3:]
+	c1 := b64[:n/3&^3]
+	c2 := b64[n/3&^3 : 2*n/3&^3]
+	c3 := b64[2*n/3&^3:]
 
 	// Chunk 1
 	feed(term, "\x1b_Ga=t,f=100,i=1,m=1;"+c1+"\x1b\\")

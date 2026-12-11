@@ -846,18 +846,11 @@ func TestPhoneWithoutCellPxKeepsPixels(t *testing.T) {
 func TestRemoteHostSessionsChat(t *testing.T) {
 	s, _ := inProcess(t)
 
-	// Copy /bin/sleep into t.TempDir() under the name "claude" so we have
-	// a real executable whose process name will be "claude".
-	sleepPath, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := os.ReadFile(sleepPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A script named "claude": its process takes the script's name. A copy
+	// of sleep did not do on Ubuntu 26.04, whose coreutils is one binary
+	// that refuses to run under a name it does not know.
 	claudePath := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(claudePath, src, 0o755); err != nil {
+	if err := os.WriteFile(claudePath, []byte("#!/bin/sh\nsleep \"$1\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
