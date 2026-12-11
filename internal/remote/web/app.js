@@ -425,11 +425,10 @@ function carAnimate() {
     speaking: !!(S.player && S.player.speaking),
     agent: s && s.agent ? s.agent.state : '',
   }) : '';
-  const el = $('t-car-anim');
-  if (el.dataset.phase === phase) return;
-  el.dataset.phase = phase;
-  el.className = 'car-anim ' + phase;
-  el.hidden = !phase;
+  const mic = $('t-mic');
+  if (mic.dataset.phase === phase) return;
+  mic.dataset.phase = phase;
+  mic.className = 'mic ' + phase;
   $('t-car-phase').textContent = CAR_PHASE[phase] || '';
 }
 
