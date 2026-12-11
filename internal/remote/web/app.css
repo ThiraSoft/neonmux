@@ -347,13 +347,15 @@ button:active { filter: brightness(1.3); }
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  background: linear-gradient(to bottom, transparent, var(--bg) 30%);
+  background: var(--bg);
+  border-top: 1px solid var(--line);
   pointer-events: none;
 }
 .car-panel > * { pointer-events: auto; }
 .car-panel { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
 .car-status { margin: 0; min-height: 1.4em; max-width: 100%; text-align: center; color: var(--dim); font: 15px/1.4 system-ui, -apple-system, sans-serif; overflow-wrap: anywhere; }
 .car-buttons { display: flex; align-items: center; gap: 16px; }
+.car-status:not(:empty) { padding: 8px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
 .car-panel.pending .car-status { color: var(--fg); font-size: 19px; }
 .heard-buttons { display: flex; gap: 16px; }
 .heard-buttons button { padding: 14px 26px; font-size: 18px; }
