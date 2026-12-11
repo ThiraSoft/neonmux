@@ -862,6 +862,20 @@ export async function run(log) {
     }
   }
   {
+    // Below 24 kHz (a Bluetooth headset may give 16 kHz) it interpolates.
+    const r = new Resampler(16000, 24000);
+    const flat = r.push(new Float32Array(12).fill(0.5));
+    check('resampler up keeps a steady level', flat.length >= 16 && flat.every(v => v === 16384), flat.join());
+    const ramp = Float32Array.from({ length: 1000 }, (_, i) => Math.sin(i / 7) * 0.8);
+    const whole = new Resampler(16000, 24000).push(ramp).join();
+    const c = new Resampler(16000, 24000);
+    const out = [];
+    for (let i = 0; i < ramp.length; i += 3) out.push(...c.push(ramp.subarray(i, i + 3)));
+    check('resampler up chunked = whole', out.join() === whole);
+    const mid = new Resampler(16000, 24000).push(Float32Array.from([0, 0.6, 0.6]));
+    check('resampler up interpolates', mid[0] === 0 && mid[1] === Math.round(0.4 * 32767), mid.join());
+  }
+  {
     const sent = [];
     const lr = new LiveRecord(48000, p => sent.push(p));
     lr.push(new Float32Array(30000));

@@ -31,7 +31,8 @@ export function downsample(f32, from, to) {
 // Resampler is downsample for a stream: pieces of any size go in, and the
 // output is the same samples as downsample over the whole stream. Output i
 // averages the input [floor(i * step), floor((i + 1) * step)); it is made
-// once that window has arrived.
+// once that window has arrived. Below the target rate (step < 1) it
+// interpolates linearly instead.
 export class Resampler {
   constructor(from, to) {
     this.step = from / to;
@@ -50,11 +51,22 @@ export class Resampler {
     const out = [];
     for (;;) {
       const i = this.made;
-      const a = Math.floor(i * this.step), b = Math.floor((i + 1) * this.step);
-      if (b > this.total) break;
-      let sum = 0;
-      for (let j = a; j < b; j++) sum += this.buf[j - this.base];
-      const v = Math.round((sum / Math.max(1, b - a)) * 32767);
+      let x;
+      if (this.step < 1) {
+        // Fewer samples in than out (a 16 kHz Bluetooth microphone): a
+        // window would often be empty, so interpolate between neighbours.
+        const p = i * this.step, a = Math.floor(p);
+        if (a + 1 >= this.total) break;
+        const x0 = this.buf[a - this.base], x1 = this.buf[a + 1 - this.base];
+        x = x0 + (x1 - x0) * (p - a);
+      } else {
+        const a = Math.floor(i * this.step), b = Math.floor((i + 1) * this.step);
+        if (b > this.total) break;
+        let sum = 0;
+        for (let j = a; j < b; j++) sum += this.buf[j - this.base];
+        x = sum / Math.max(1, b - a);
+      }
+      const v = Math.round(x * 32767);
       out.push(Math.max(-32767, Math.min(32767, v)));
       this.made++;
     }

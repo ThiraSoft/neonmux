@@ -1791,7 +1791,11 @@ function wireUI() {
   $('t-mic').addEventListener('click', () => { if (S.recording) micSend(); else micStart(); });
   $('t-mic-cancel').addEventListener('click', () => micCancel());
   $('t-heard-send').addEventListener('click', heardSend);
-  $('t-car-exit').addEventListener('click', () => carStop());
+  $('t-car-exit').addEventListener('click', () => {
+    // Left on purpose: it does not come back with the next connection.
+    setCarWanted(S.car, false);
+    carStop();
+  });
   $('t-heard-drop').addEventListener('click', () => { heardDrop(); carStatus(''); });
   // The car mode turned on again without a tap (a reconnection) may find
   // the sound locked: the next touch unlocks it.
