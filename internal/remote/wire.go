@@ -190,6 +190,22 @@ type ChatMsg struct {
 	Error   string      `json:"error,omitempty"`
 }
 
+// AudioMsg is a piece of speech for the phone in car mode: 16-bit mono PCM
+// at Rate. Seq numbers the sentence; End closes it (Data may be empty).
+type AudioMsg struct {
+	Seq  uint32   `json:"seq"`
+	Rate int      `json:"rate"`
+	Data b64Bytes `json:"data"`
+	End  bool     `json:"end"`
+}
+
+// VoiceStatusMsg is the status line under the phone's microphone: heard
+// (Text is what was understood), empty, down (no voice service) or nohook.
+type VoiceStatusMsg struct {
+	Kind string `json:"kind"`
+	Text string `json:"text,omitempty"`
+}
+
 // NewTermDoneMsg answers NewTerm (empty payload) with the new session,
 // already in the Sessions list sent just before.
 type NewTermDoneMsg struct {

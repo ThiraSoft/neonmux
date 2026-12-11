@@ -26,9 +26,9 @@ var errVoiceDown = errors.New("voice service unreachable")
 // voiceService is the speech side of the voice mode: text to speech and
 // speech to text.
 type voiceService interface {
-	// Speak synthesizes text and calls chunk with the raw 16-bit PCM as it
-	// arrives. It returns the sample rate of that PCM.
-	Speak(ctx context.Context, text string, chunk func(pcm []byte) error) (rate int, err error)
+	// Speak synthesizes text and calls chunk with the raw 16-bit PCM, and its
+	// sample rate, as it arrives. It returns that sample rate.
+	Speak(ctx context.Context, text string, chunk func(pcm []byte, rate int) error) (rate int, err error)
 	// Transcribe returns the text of a WAV recording.
 	Transcribe(ctx context.Context, wav []byte) (string, error)
 }
@@ -49,7 +49,7 @@ func newGladyss(base string, client *http.Client) voiceService {
 // Speak streams the synthesized speech for text to chunk, in pieces of at
 // most voiceChunkSize bytes. The rate comes from the X-Sample-Rate header.
 // Errors returned by chunk stop the stream and are returned as they are.
-func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte) error) (int, error) {
+func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte, rate int) error) (int, error) {
 	body, err := json.Marshal(map[string]any{
 		"input":           text,
 		"response_format": "pcm",
@@ -85,7 +85,7 @@ func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte)
 		n, rerr := resp.Body.Read(buf)
 		pending = append(pending, buf[:n]...)
 		for len(pending) >= voiceChunkSize {
-			if err := chunk(pending[:voiceChunkSize]); err != nil {
+			if err := chunk(pending[:voiceChunkSize], rate); err != nil {
 				return rate, err
 			}
 			pending = pending[voiceChunkSize:]
@@ -98,7 +98,7 @@ func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte)
 		}
 	}
 	if len(pending) > 0 {
-		if err := chunk(pending); err != nil {
+		if err := chunk(pending, rate); err != nil {
 			return rate, err
 		}
 	}

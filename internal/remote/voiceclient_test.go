@@ -30,9 +30,12 @@ func TestGladyssSpeak(t *testing.T) {
 	defer srv.Close()
 
 	var calls, total int
-	rate, err := newGladyss(srv.URL, srv.Client()).Speak(context.Background(), "Bonjour.", func(pcm []byte) error {
+	rate, err := newGladyss(srv.URL, srv.Client()).Speak(context.Background(), "Bonjour.", func(pcm []byte, rate int) error {
 		calls++
 		total += len(pcm)
+		if rate != 24000 {
+			t.Errorf("chunk rate %d", rate)
+		}
 		if len(pcm) > 9600 {
 			t.Errorf("chunk of %d bytes", len(pcm))
 		}
@@ -52,7 +55,7 @@ func TestGladyssSpeakRateHeader(t *testing.T) {
 		w.Write(make([]byte, 100))
 	}))
 	defer srv.Close()
-	rate, err := newGladyss(srv.URL, srv.Client()).Speak(context.Background(), "x", func([]byte) error { return nil })
+	rate, err := newGladyss(srv.URL, srv.Client()).Speak(context.Background(), "x", func([]byte, int) error { return nil })
 	if err != nil || rate != 22050 {
 		t.Fatalf("rate %d, err %v", rate, err)
 	}
@@ -100,7 +103,7 @@ func closedURL(t *testing.T) string {
 
 func TestGladyssDown(t *testing.T) {
 	g := newGladyss(closedURL(t), http.DefaultClient)
-	if _, err := g.Speak(context.Background(), "x", func([]byte) error { return nil }); !errors.Is(err, errVoiceDown) {
+	if _, err := g.Speak(context.Background(), "x", func([]byte, int) error { return nil }); !errors.Is(err, errVoiceDown) {
 		t.Fatalf("Speak err = %v", err)
 	}
 	if _, err := g.Transcribe(context.Background(), []byte("x")); !errors.Is(err, errVoiceDown) {
@@ -119,7 +122,7 @@ func TestGladyssHTTPError(t *testing.T) {
 	if _, err := g.Transcribe(context.Background(), []byte("x")); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("Transcribe err = %v", err)
 	}
-	if _, err := g.Speak(context.Background(), "x", func([]byte) error { return nil }); err == nil || !strings.Contains(err.Error(), "not configured") {
+	if _, err := g.Speak(context.Background(), "x", func([]byte, int) error { return nil }); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("Speak err = %v", err)
 	}
 }
@@ -131,7 +134,7 @@ func TestGladyssChunkError(t *testing.T) {
 	defer srv.Close()
 	stop := errors.New("stop")
 	calls := 0
-	_, err := newGladyss(srv.URL, srv.Client()).Speak(context.Background(), "x", func([]byte) error {
+	_, err := newGladyss(srv.URL, srv.Client()).Speak(context.Background(), "x", func([]byte, int) error {
 		calls++
 		return stop
 	})
