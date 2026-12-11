@@ -839,6 +839,14 @@ export async function run(log) {
     r.release();
     r.push({ seq: 3, rate: 24000, data: pcm });
     check('player: held pieces count as received', r.items.length === 0);
+    // iOS can leave a source without its ended event (the audio session
+    // taken by the microphone): past its end, it is not speaking any more.
+    const t = new Player(ctx);
+    t.push({ seq: 1, rate: 24000, data: pcm, end: true });
+    const was = t.speaking;
+    ctx.currentTime = 10;
+    check('player: not speaking once the audio is over', was && !t.speaking);
+    ctx.currentTime = 0;
   }
   check('record WAV capped at 60 s', recordWAV(new Float32Array(48000 * 61), 48000).length === 44 + 60 * RECORD_RATE * 2);
   check('record WAV short', recordWAV(new Float32Array(48000), 48000).length === 44 + RECORD_RATE * 2);

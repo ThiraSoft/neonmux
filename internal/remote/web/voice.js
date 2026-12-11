@@ -76,7 +76,14 @@ export class Player {
     this.held = null; // messages kept while the microphone listens
   }
 
-  get speaking() { return this.items.length > 0; }
+  // speaking says whether something is playing or scheduled: by the clock,
+  // since a source may never fire its ended event (iOS, after the
+  // microphone took the audio session).
+  get speaking() {
+    const now = this.ctx.currentTime;
+    this.items = this.items.filter(it => it.at + it.buf.duration > now);
+    return this.items.length > 0;
+  }
 
   // reset forgets the sentences numbered so far: each car mode (a new
   // follower in the daemon) numbers its own from 1.

@@ -538,6 +538,9 @@ function micSend() {
   S.recording = false;
   micUI();
   const samples = S.recorder.stop();
+  // The microphone may have left the context suspended (iOS): playback
+  // must go on.
+  if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
   const wav = recordWAV(samples, S.audio.sampleRate);
   const parts = recordChunks(wav);
   parts.forEach((p, i) => send(T.Record, { id: S.recID, seq: i + 1, data: b64u(p), last: i === parts.length - 1 }));
