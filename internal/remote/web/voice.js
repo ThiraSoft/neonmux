@@ -218,3 +218,14 @@ export function recordWAV(samples, rate) {
   const pcm = downsample(samples, rate, RECORD_RATE);
   return wavFile(pcm.subarray(0, RECORD_RATE * RECORD_MAX_MS / 1000), RECORD_RATE);
 }
+
+// carPhase is what the car mode shows it is doing, most urgent first:
+// listening to the microphone, sending a recording (until the daemon says
+// what it understood), playing speech, or waiting while the agent works.
+export function carPhase({ recording, sending, speaking, agent } = {}) {
+  if (recording) return 'listening';
+  if (sending) return 'sending';
+  if (speaking) return 'speaking';
+  if (agent === 'working') return 'thinking';
+  return '';
+}

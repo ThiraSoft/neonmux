@@ -9,7 +9,7 @@ import { startScan } from './pair.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
-import { Player, Recorder, Awake, recordWAV, recordChunks, RECORD_MAX_MS } from './voice.js';
+import { Player, Recorder, Awake, recordWAV, recordChunks, RECORD_MAX_MS, carPhase } from './voice.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 
@@ -56,6 +56,8 @@ const S = {
   recording: false,
   recTimer: 0,
   heard: '',         // what the daemon understood, shown until sent or dropped
+  sending: false,    // a recording went, the daemon has not said what it understood
+  animTimer: 0,
   skipTimer: 0,
   authing: 0,        // a WebAuthn call is running: ignore visibility changes
   hiddenTimer: 0,
@@ -412,6 +414,25 @@ function setCarWanted(key, on) {
 
 function carStatus(text) { $('t-car-status').textContent = text; }
 
+const CAR_PHASE = { listening: 'Je t\'écoute', sending: 'Transcription', speaking: 'Lecture', thinking: 'Claude travaille' };
+
+// carAnimate shows what the car mode is doing (voice.js carPhase).
+function carAnimate() {
+  const s = S.sessions.find(x => x.key === S.car);
+  const phase = S.car ? carPhase({
+    recording: S.recording,
+    sending: S.sending,
+    speaking: !!(S.player && S.player.speaking),
+    agent: s && s.agent ? s.agent.state : '',
+  }) : '';
+  const el = $('t-car-anim');
+  if (el.dataset.phase === phase) return;
+  el.dataset.phase = phase;
+  el.className = 'car-anim ' + phase;
+  el.hidden = !phase;
+  $('t-car-phase').textContent = CAR_PHASE[phase] || '';
+}
+
 // heardShow puts what was understood on screen, to send or drop: nothing
 // reaches the agent without that tap.
 function heardShow(text) {
@@ -455,6 +476,9 @@ function carStart() {
   $('t-car').setAttribute('aria-pressed', 'true');
   carStatus(S.audio ? '' : 'Pas de son sur ce navigateur');
   send(T.Voice, { pane: S.car, on: true });
+  clearInterval(S.animTimer);
+  S.animTimer = setInterval(carAnimate, 200);
+  carAnimate();
 }
 
 // carStop leaves the car mode; tell says whether the daemon hears it (not
@@ -467,7 +491,10 @@ function carStop(tell = true) {
   if (S.awake) S.awake.off();
   clearTimeout(S.skipTimer);
   heardShow('');
+  S.sending = false;
+  clearInterval(S.animTimer);
   S.car = null;
+  carAnimate();
   $('band').classList.remove('car');
   $('t-car-panel').hidden = true;
   $('t-car').setAttribute('aria-pressed', 'false');
@@ -519,7 +546,9 @@ function micSend() {
   const wav = recordWAV(samples, S.audio.sampleRate);
   const parts = recordChunks(wav);
   parts.forEach((p, i) => send(T.Record, { id: S.recID, seq: i + 1, data: b64u(p), last: i === parts.length - 1 }));
-  carStatus('…');
+  carStatus('');
+  S.sending = true;
+  carAnimate();
   S.player.release();
 }
 
@@ -543,6 +572,7 @@ const CAR_STATUS = {
 
 function voiceStatus(msg) {
   if (!S.car || !msg || typeof msg.kind !== 'string') return;
+  if (msg.kind !== 'nohook') S.sending = false;
   if (msg.kind === 'heard') heardShow(typeof msg.text === 'string' ? msg.text.trim() : '');
   else if (CAR_STATUS[msg.kind]) carStatus(CAR_STATUS[msg.kind]);
 }

@@ -14,7 +14,7 @@ import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnde
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
-import { downsample, wavFile, recordChunks, pcmToFloat, Player, recordWAV, RECORD_RATE } from './voice.js';
+import { downsample, wavFile, recordChunks, pcmToFloat, Player, recordWAV, RECORD_RATE, carPhase } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -842,5 +842,10 @@ export async function run(log) {
   }
   check('record WAV capped at 60 s', recordWAV(new Float32Array(48000 * 61), 48000).length === 44 + 60 * RECORD_RATE * 2);
   check('record WAV short', recordWAV(new Float32Array(48000), 48000).length === 44 + RECORD_RATE * 2);
+  check('car phase', carPhase({ recording: true, speaking: true }) === 'listening' &&
+    carPhase({ sending: true, speaking: true }) === 'sending' &&
+    carPhase({ speaking: true, agent: 'working' }) === 'speaking' &&
+    carPhase({ agent: 'working' }) === 'thinking' &&
+    carPhase({ agent: 'idle' }) === '' && carPhase({}) === '');
   return { pass, fail };
 }
