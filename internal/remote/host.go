@@ -22,6 +22,8 @@ type SessionInfo struct {
 	Cwd    string     `json:"cwd"`
 	Garage bool       `json:"garage"`
 	Agent  *AgentInfo `json:"agent,omitempty"`
+	// the foreground program when the phone can read its conversation (HasChat)
+	Chat string `json:"chat,omitempty"`
 }
 
 type AgentInfo struct {
@@ -49,6 +51,9 @@ type Host interface {
 	// Foreground names the process in the foreground of key (claude, nvim…),
 	// empty if unknown.
 	Foreground(key string) string
+	// ForegroundPid is the process id of the program in the foreground of
+	// key (its process group), 0 if unknown.
+	ForegroundPid(key string) int
 	// NewTerm opens a terminal of that size, as the window opens its own,
 	// and returns its key once Sessions lists it. It may take seconds.
 	NewTerm(cols, rows int) (key string, err error)

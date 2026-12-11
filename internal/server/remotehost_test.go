@@ -839,3 +839,67 @@ func TestPhoneWithoutCellPxKeepsPixels(t *testing.T) {
 		t.Fatalf("after SetSize: pixel size %dx%d, want 500x240", pw, ph)
 	}
 }
+
+// TestRemoteHostSessionsChat verifies that Sessions() sets the Chat field
+// when the foreground program is a known chat source (e.g. "claude"), and
+// that ForegroundPid returns the correct process group id.
+func TestRemoteHostSessionsChat(t *testing.T) {
+	s, _ := inProcess(t)
+
+	// Copy /bin/sleep into t.TempDir() under the name "claude" so we have
+	// a real executable whose process name will be "claude".
+	sleepPath, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(sleepPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudePath := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(claudePath, src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	seA := startSess(t, s, "a", "exec "+claudePath+" 60")
+	startSess(t, s, "b", "sleep 60")
+
+	h := &remoteHost{s: s}
+	var list []remote.SessionInfo
+	waitFor(t, "both sessions with chat on a", 5*time.Second, func() bool {
+		list = h.Sessions()
+		if len(list) != 2 {
+			return false
+		}
+		for _, e := range list {
+			if e.Key == "a" && e.Chat == "claude" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Verify entry "a" has Chat "claude" and entry "b" has Chat "".
+	for _, e := range list {
+		switch e.Key {
+		case "a":
+			if e.Chat != "claude" {
+				t.Errorf("session a: Chat = %q, want %q", e.Chat, "claude")
+			}
+		case "b":
+			if e.Chat != "" {
+				t.Errorf("session b: Chat = %q, want empty", e.Chat)
+			}
+		}
+	}
+
+	// ForegroundPid("a") should equal the pid of session a's process.
+	wantPid := seA.s.Pid()
+	if got := h.ForegroundPid("a"); got != wantPid {
+		t.Errorf("ForegroundPid(a) = %d, want %d", got, wantPid)
+	}
+	// Unknown key returns 0.
+	if got := h.ForegroundPid("missing"); got != 0 {
+		t.Errorf("ForegroundPid(missing) = %d, want 0", got)
+	}
+}

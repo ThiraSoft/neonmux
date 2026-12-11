@@ -38,6 +38,7 @@ type fakeHost struct {
 	watchCalls int
 	jobs       []ScheduleJob
 	fg         map[string]string // Foreground
+	pids       map[string]int    // ForegroundPid
 }
 
 func newFakeHost() *fakeHost {
@@ -138,6 +139,12 @@ func (h *fakeHost) Foreground(key string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.fg[key]
+}
+
+func (h *fakeHost) ForegroundPid(key string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.pids[key]
 }
 
 func (h *fakeHost) Palette() Palette {

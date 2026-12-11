@@ -127,8 +127,12 @@ func (h *remoteHost) Sessions() []remote.SessionInfo {
 		e := entry{info: remote.SessionInfo{Key: se.key, Cwd: se.s.Cwd()}}
 		lp := layout[se.key]
 		e.info.Name, e.info.Garage = lp.Name, lp.Garage
+		fg := se.s.ForegroundName()
 		if e.info.Name == "" {
-			e.info.Name = se.s.ForegroundName()
+			e.info.Name = fg
+		}
+		if remote.HasChat(fg) {
+			e.info.Chat = fg
 		}
 		if ps, ok := se.s.Term.ProgramStatus(); ok {
 			e.state, e.since = ps.State, ps.Since.UnixNano()
@@ -176,6 +180,13 @@ func (h *remoteHost) Foreground(key string) string {
 		return se.s.ForegroundName()
 	}
 	return ""
+}
+
+func (h *remoteHost) ForegroundPid(key string) int {
+	if se := h.s.get(key); se != nil && !se.ephemeral.Load() {
+		return se.s.ForegroundPgid()
+	}
+	return 0
 }
 
 // Input goes through the ownership rule: w takes the session and its size.

@@ -17,6 +17,13 @@ type ChatSource interface {
 // chatSources maps a foreground process name to the constructor of its reader.
 var chatSources = map[string]func(home string, pid int) ChatSource{"claude": newClaudeChat}
 
+// HasChat reports whether the phone can read the conversation of a
+// foreground program of that name.
+func HasChat(name string) bool {
+	_, ok := chatSources[name]
+	return ok
+}
+
 const (
 	chatMax     = 40       // entries kept
 	chatTextMax = 64 << 10 // bytes of one entry's text

@@ -598,6 +598,12 @@ func (s *Session) Pid() int {
 	return s.proc.Pid
 }
 
+// ForegroundPgid returns the process group in the foreground of the
+// terminal, the shell's own when nothing else runs, 0 if it is closed.
+func (s *Session) ForegroundPgid() int {
+	return s.fgPgid()
+}
+
 // ForegroundName returns the name of the foreground process (nvim, go, ssh…).
 func (s *Session) ForegroundName() string {
 	pgid := s.fgPgid()
