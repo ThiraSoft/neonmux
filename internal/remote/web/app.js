@@ -55,6 +55,7 @@ const S = {
   recID: 0,          // the recording being made or sent
   recording: false,
   recTimer: 0,
+  heard: '',         // what the daemon understood, shown until sent or dropped
   skipTimer: 0,
   authing: 0,        // a WebAuthn call is running: ignore visibility changes
   hiddenTimer: 0,
@@ -411,6 +412,27 @@ function setCarWanted(key, on) {
 
 function carStatus(text) { $('t-car-status').textContent = text; }
 
+// heardShow puts what was understood on screen, to send or drop: nothing
+// reaches the agent without that tap.
+function heardShow(text) {
+  S.heard = text;
+  carStatus(text);
+  $('t-heard').hidden = !text;
+  $('t-car-panel').classList.toggle('pending', !!text);
+}
+
+function heardDrop() {
+  if (!S.heard) return;
+  heardShow('');
+}
+
+function heardSend() {
+  if (!S.heard || !S.car || S.key !== S.car) return;
+  send(T.Text, { text: S.heard, enter: true });
+  heardShow('');
+  carStatus('Envoyé');
+}
+
 // carStart turns the car mode on for the terminal read. In a tap, it also
 // unlocks the sound (Safari wants the AudioContext made or resumed there).
 function carStart() {
@@ -444,6 +466,7 @@ function carStop(tell = true) {
   if (S.player) S.player.stop();
   if (S.awake) S.awake.off();
   clearTimeout(S.skipTimer);
+  heardShow('');
   S.car = null;
   $('band').classList.remove('car');
   $('t-car-panel').hidden = true;
@@ -462,6 +485,7 @@ function micUI() {
 async function micStart() {
   if (!S.car || S.recording || !S.recorder) return;
   if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
+  heardShow(''); // said again: the last one is dropped
   S.player.stop();
   S.player.hold();
   S.recID = (S.recID + 1) >>> 0 || 1;
@@ -519,7 +543,7 @@ const CAR_STATUS = {
 
 function voiceStatus(msg) {
   if (!S.car || !msg || typeof msg.kind !== 'string') return;
-  if (msg.kind === 'heard') carStatus(typeof msg.text === 'string' ? msg.text : '');
+  if (msg.kind === 'heard') heardShow(typeof msg.text === 'string' ? msg.text.trim() : '');
   else if (CAR_STATUS[msg.kind]) carStatus(CAR_STATUS[msg.kind]);
 }
 
@@ -1711,6 +1735,8 @@ function wireUI() {
   });
   $('t-mic').addEventListener('click', () => { if (S.recording) micSend(); else micStart(); });
   $('t-mic-cancel').addEventListener('click', () => micCancel());
+  $('t-heard-send').addEventListener('click', heardSend);
+  $('t-heard-drop').addEventListener('click', () => { heardDrop(); carStatus(''); });
   // The car mode turned on again without a tap (a reconnection) may find
   // the sound locked: the next touch unlocks it.
   document.addEventListener('touchend', () => {

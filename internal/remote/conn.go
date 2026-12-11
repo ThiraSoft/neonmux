@@ -1035,14 +1035,10 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "blocked", Text: text})
 				continue
 			}
+			// The phone shows what was understood and sends it as a Text
+			// once the user confirms: a wrong transcription never reaches
+			// the agent.
 			_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "heard", Text: text})
-			if t := r.host.Terminal(rr.pane); t != nil {
-				if b := encodeText(text, t.Modes()); len(b) > 0 {
-					r.host.Input(rr.pane, watcher, b)
-					time.Sleep(enterGap)
-				}
-				r.host.Input(rr.pane, watcher, []byte("\r"))
-			}
 
 		case nt := <-newTermCh:
 			if nt.err != nil {

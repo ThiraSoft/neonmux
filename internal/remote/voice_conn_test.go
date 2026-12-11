@@ -218,12 +218,11 @@ func TestRecordAssembles(t *testing.T) {
 	if len(got) != 1 || !bytes.Equal(got[0], wav) {
 		t.Fatalf("transcribed %d recordings", len(got))
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for g.input("k1") != "bonjour\r" {
-		if time.Now().After(deadline) {
-			t.Fatalf("pane got %q", g.input("k1"))
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Nothing is typed: the phone shows the text and sends it once the
+	// user confirms.
+	time.Sleep(100 * time.Millisecond)
+	if in := g.input("k1"); in != "" {
+		t.Fatalf("pane got %q before any confirmation", in)
 	}
 }
 
