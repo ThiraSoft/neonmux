@@ -28,6 +28,10 @@ type Remote struct {
 	name    string
 	host    Host
 
+	// chatHome is the Claude config directory (~/.claude), where the
+	// conversation of a pane's agent is read from.
+	chatHome string
+
 	pairMu      sync.Mutex
 	pairing     *Pairing
 	pairWait    bool // a phone sent Pair, the desktop has not answered
@@ -704,6 +708,47 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 	sessionTicker := time.NewTicker(1 * time.Second)
 	defer sessionTicker.Stop()
 
+	// The conversation of one pane, followed while the phone asks for it
+	// (Reading): chat is nil when nothing is read. A nil ticker gives a nil
+	// channel, which never fires in the select below.
+	const chatPoll = time.Second
+	var (
+		chat       ChatSource
+		chatPane   string
+		chatPid    int // the agent's process the reader follows
+		chatTicker *time.Ticker
+		chatErr    string // the last error sent, so it is not sent twice
+	)
+	chatTickCh := func() <-chan time.Time {
+		if chatTicker == nil {
+			return nil
+		}
+		return chatTicker.C
+	}
+	stopChat := func() {
+		if chatTicker != nil {
+			chatTicker.Stop()
+			chatTicker = nil
+		}
+		chat, chatPane, chatPid, chatErr = nil, "", 0, ""
+	}
+	defer stopChat()
+
+	// sendChatTo writes one Chat of pane, dropping its oldest entries until
+	// the payload fits in a frame. Entries is never null on the wire.
+	sendChatTo := func(pane string, entries []ChatEntry, errText string) {
+		m := fitChat(ChatMsg{Pane: pane, Entries: entries, Error: errText})
+		if m.Entries == nil {
+			m.Entries = []ChatEntry{}
+		}
+		_ = writeFrame(rw, wChat, m)
+	}
+
+	// sendChat writes the entries of the pane being read.
+	sendChat := func(entries []ChatEntry, errText string) {
+		sendChatTo(chatPane, entries, errText)
+	}
+
 	// The jobs to come reach the phone when the list changes: one added,
 	// cancelled or run, from the phone, the window or the CLI.
 	lastJobs := ""
@@ -981,6 +1026,38 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				_ = writeFrame(rw, wTheme, themeMsg(lastPal))
 				fullFrame = true
 				triggerFrame()
+			}
+
+		case <-chatTickCh():
+			if chat == nil {
+				continue
+			}
+			// The agent left the pane (it quit, or another program took
+			// it): there is nothing more to read, and no one asks again.
+			name := r.host.Foreground(chatPane)
+			if !HasChat(name) {
+				stopChat()
+				sendChat(nil, "the agent left this pane")
+				continue
+			}
+			// The agent was started again in the same pane: a new process,
+			// its own session file. Follow it from the start.
+			if pid := r.host.ForegroundPid(chatPane); pid != chatPid {
+				chat = chatSources[name](r.chatHome, pid)
+				chatPid, chatErr = pid, ""
+			}
+			list, changed, err := chat.Entries()
+			switch {
+			case err != nil:
+				// A transcript that is not there yet says so every poll:
+				// only the first time reaches the phone.
+				if err.Error() != chatErr {
+					chatErr = err.Error()
+					sendChat(nil, err.Error())
+				}
+			case changed:
+				chatErr = ""
+				sendChat(list, "")
 			}
 
 		case res, ok := <-frameCh:
@@ -1365,9 +1442,65 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				}
 				lm.Pane = key
 				_ = writeFrame(rw, wLimit, lm)
+
+			case wReading:
+				var rm ReadingMsg
+				if err := json.Unmarshal(res.payload, &rm); err != nil {
+					continue
+				}
+				if !rm.On {
+					stopChat()
+					continue
+				}
+				pane := rm.Pane
+				name := r.host.Foreground(pane)
+				if !HasChat(name) {
+					// Nothing to follow: say so once, and stay off.
+					sendChatTo(pane, nil, "no readable chat in this pane")
+					continue
+				}
+				stopChat() // another pane replaces what was read
+				chatPid = r.host.ForegroundPid(pane)
+				chat = chatSources[name](r.chatHome, chatPid)
+				chatPane = pane
+				chatTicker = time.NewTicker(chatPoll)
+				list, _, err := chat.Entries()
+				if err != nil {
+					chatErr = err.Error()
+					sendChat(nil, err.Error())
+				} else {
+					sendChat(list, "")
+				}
 			}
 		}
 	}
+}
+
+// fitChat drops the oldest entries of m until its JSON fits in one frame,
+// keeping the newest: the phone shows the end of the conversation. An error
+// message is cut instead, it is one line of text.
+func fitChat(m ChatMsg) ChatMsg {
+	limit := maxPayloadSize - 1024
+	for len(chatJSON(m)) > limit && len(m.Entries) > 0 {
+		m.Entries = m.Entries[1:]
+	}
+	if len(chatJSON(m)) > limit {
+		m.Error = clipChatText(m.Error)
+		if len(chatJSON(m)) > limit {
+			m.Error = ""
+		}
+	}
+	return m
+}
+
+// chatJSON is m as it goes on the wire; an entry list left empty stays null,
+// which sendChatTo turns into [] before writing.
+func chatJSON(m ChatMsg) []byte {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // An authenticated phone selects a session with one Watch per tap; one

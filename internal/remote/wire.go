@@ -43,6 +43,8 @@ const (
 	wLimitQuery     uint8 = 31
 	wLimit          uint8 = 32
 	wBottom         uint8 = 33
+	wReading        uint8 = 34 // phone -> daemon: start or stop following a pane's chat
+	wChat           uint8 = 35 // daemon -> phone: the chat of the followed pane
 )
 
 // wireProto is the protocol version sent in Challenge and version.json.
@@ -171,6 +173,21 @@ type WheelMsg struct {
 // at the bottom.
 type BottomMsg struct {
 	Steps int `json:"steps"`
+}
+
+// ReadingMsg asks the daemon to follow the conversation of Pane's agent: on
+// true starts (and replaces what it followed), off stops.
+type ReadingMsg struct {
+	Pane string `json:"pane"`
+	On   bool   `json:"on"`
+}
+
+// ChatMsg carries the entries of the pane being read, oldest first, or why
+// there are none: Entries is empty, never null, in both cases.
+type ChatMsg struct {
+	Pane    string      `json:"pane"`
+	Entries []ChatEntry `json:"entries"`
+	Error   string      `json:"error,omitempty"`
 }
 
 // NewTermDoneMsg answers NewTerm (empty payload) with the new session,

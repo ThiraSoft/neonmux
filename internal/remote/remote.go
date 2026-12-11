@@ -145,6 +145,7 @@ func New(cfg Config, host Host) (*Remote, error) {
 		name:    cfg.Name,
 		host:    host,
 
+		chatHome:   claudeConfigDir(),
 		push:       loadPushStore(cfg.Dir),
 		pushClient: &http.Client{Timeout: pushTimeout},
 		pushEvery:  pushInterval,
@@ -155,6 +156,17 @@ func New(cfg Config, host Host) (*Remote, error) {
 	r.live = make(map[*liveConn]struct{})
 	r.logCount = -1
 	return r, nil
+}
+
+// claudeConfigDir is where Claude Code keeps its sessions and transcripts:
+// $CLAUDE_CONFIG_DIR when set, else ~/.claude. An empty home (no home
+// directory known) simply reads nothing.
+func claudeConfigDir() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude")
 }
 
 // OnChange registers f, called after every change of State. f runs on the
