@@ -1,4 +1,4 @@
-// The car mode of the reading view: the microphone recorded as 16 kHz WAV,
+// The car mode of the reading view: the microphone sent live as 24 kHz PCM,
 // the agent's speech played as it comes, the screen kept on. The daemon
 // does the listening and the speaking (internal/remote/voice*.go): the page
 // only records and plays. The pure functions at the top are tested by
@@ -6,9 +6,12 @@
 
 import { fromB64u } from './wire.js';
 
-// The rate the daemon wants recordings at, and their longest length.
-export const RECORD_RATE = 16000;
+// The rate the daemon wants the microphone at, and the longest recording.
+export const RECORD_RATE = 24000;
 export const RECORD_MAX_MS = 60000;
+// The microphone goes to the daemon in pieces of LIVE_CHUNK samples (250 ms).
+export const LIVE_CHUNK = 6000;
+const RECORD_SAMPLES = RECORD_RATE * RECORD_MAX_MS / 1000;
 
 // downsample averages f32 (at rate from) down to rate to, as 16-bit samples.
 export function downsample(f32, from, to) {
@@ -25,33 +28,88 @@ export function downsample(f32, from, to) {
   return out;
 }
 
-// wavFile wraps 16-bit mono samples in a WAV file.
-export function wavFile(pcm, rate) {
-  const out = new Uint8Array(44 + pcm.length * 2);
-  const v = new DataView(out.buffer);
-  const text = (o, s) => { for (let i = 0; i < s.length; i++) out[o + i] = s.charCodeAt(i); };
-  text(0, 'RIFF');
-  v.setUint32(4, 36 + pcm.length * 2, true);
-  text(8, 'WAVE');
-  text(12, 'fmt ');
-  v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true); // PCM
-  v.setUint16(22, 1, true); // mono
-  v.setUint32(24, rate, true);
-  v.setUint32(28, rate * 2, true);
-  v.setUint16(32, 2, true);
-  v.setUint16(34, 16, true);
-  text(36, 'data');
-  v.setUint32(40, pcm.length * 2, true);
-  for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, pcm[i], true);
-  return out;
+// Resampler is downsample for a stream: pieces of any size go in, and the
+// output is the same samples as downsample over the whole stream. Output i
+// averages the input [floor(i * step), floor((i + 1) * step)); it is made
+// once that window has arrived.
+export class Resampler {
+  constructor(from, to) {
+    this.step = from / to;
+    this.buf = new Float32Array(0); // input not consumed yet
+    this.base = 0; // absolute index of buf[0]
+    this.total = 0; // input samples received so far
+    this.made = 0; // outputs produced so far
+  }
+
+  push(f32) {
+    const next = new Float32Array(this.buf.length + f32.length);
+    next.set(this.buf);
+    next.set(f32, this.buf.length);
+    this.buf = next;
+    this.total += f32.length;
+    const out = [];
+    for (;;) {
+      const i = this.made;
+      const a = Math.floor(i * this.step), b = Math.floor((i + 1) * this.step);
+      if (b > this.total) break;
+      let sum = 0;
+      for (let j = a; j < b; j++) sum += this.buf[j - this.base];
+      const v = Math.round((sum / Math.max(1, b - a)) * 32767);
+      out.push(Math.max(-32767, Math.min(32767, v)));
+      this.made++;
+    }
+    // The next window starts at floor(made * step): what came before is spent.
+    const keep = Math.floor(this.made * this.step) - this.base;
+    if (keep > 0) {
+      this.buf = this.buf.slice(keep);
+      this.base += keep;
+    }
+    return Int16Array.from(out);
+  }
 }
 
-// recordChunks cuts a file in pieces of at most max bytes, one at least.
-export function recordChunks(wav, max = 256 * 1024) {
-  const out = [];
-  for (let i = 0; i < wav.length; i += max) out.push(wav.subarray(i, i + max));
-  return out.length ? out : [wav];
+// LiveRecord sends the microphone (at rate) to the daemon as it is spoken:
+// 16-bit little-endian pieces of LIVE_CHUNK samples at RECORD_RATE, numbered
+// from 1. It sends at most RECORD_MAX_MS in all; the rest is dropped. end
+// sends what is left, flagged last.
+export class LiveRecord {
+  constructor(rate, send) {
+    this.resampler = new Resampler(rate, RECORD_RATE);
+    this.send = send;
+    this.chunk = new Int16Array(LIVE_CHUNK);
+    this.fill = 0; // samples waiting in chunk
+    this.taken = 0; // samples accepted so far, at most RECORD_SAMPLES
+    this.seq = 0;
+    this.done = false;
+  }
+
+  push(f32) {
+    if (this.done || this.taken >= RECORD_SAMPLES) return;
+    let out = this.resampler.push(f32);
+    if (out.length > RECORD_SAMPLES - this.taken) out = out.subarray(0, RECORD_SAMPLES - this.taken);
+    this.taken += out.length;
+    for (let at = 0; at < out.length;) {
+      const n = Math.min(LIVE_CHUNK - this.fill, out.length - at);
+      this.chunk.set(out.subarray(at, at + n), this.fill);
+      this.fill += n;
+      at += n;
+      if (this.fill === LIVE_CHUNK) this.flush(false);
+    }
+  }
+
+  end() {
+    if (this.done) return;
+    this.done = true;
+    this.flush(true);
+  }
+
+  flush(last) {
+    const data = new Uint8Array(this.fill * 2);
+    const v = new DataView(data.buffer);
+    for (let i = 0; i < this.fill; i++) v.setInt16(i * 2, this.chunk[i], true);
+    this.fill = 0;
+    this.send({ seq: ++this.seq, data, last });
+  }
 }
 
 // pcmToFloat reads 16-bit little-endian samples as floats in [-1, 1).
@@ -160,37 +218,30 @@ export class Player {
 export class Recorder {
   constructor(ctx) {
     this.ctx = ctx;
-    this.parts = [];
     this.stream = null;
     this.node = null;
   }
 
-  async start() {
+  // start calls onSamples(block) with each block of floats the worklet sends.
+  async start(onSamples) {
     if (!this.ctx.nmxWorklet) {
       this.ctx.nmxWorklet = this.ctx.audioWorklet.addModule('/voice-worklet.js');
     }
     await this.ctx.nmxWorklet;
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-    this.parts = [];
     this.input = this.ctx.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(this.ctx, 'nmx-capture');
-    this.node.port.onmessage = e => this.parts.push(e.data);
+    this.node.port.onmessage = e => onSamples(e.data);
     this.input.connect(this.node);
     this.node.connect(this.ctx.destination); // silent: pulls the worklet
   }
 
-  // stop ends the capture and returns the samples.
+  // stop ends the capture.
   stop() {
     if (this.node) { this.node.port.onmessage = null; this.node.disconnect(); }
     if (this.input) this.input.disconnect();
     if (this.stream) for (const t of this.stream.getTracks()) t.stop();
     this.node = this.input = this.stream = null;
-    const n = this.parts.reduce((k, p) => k + p.length, 0);
-    const out = new Float32Array(n);
-    let o = 0;
-    for (const p of this.parts) { out.set(p, o); o += p.length; }
-    this.parts = [];
-    return out;
   }
 }
 
@@ -218,12 +269,10 @@ export class Awake {
   }
 }
 
-// recordWAV turns the microphone's samples (at rate) into the file sent.
-// It holds at most RECORD_MAX_MS: the capture starts a little before the
-// timer that ends it, and the daemon refuses a longer file.
-export function recordWAV(samples, rate) {
-  const pcm = downsample(samples, rate, RECORD_RATE);
-  return wavFile(pcm.subarray(0, RECORD_RATE * RECORD_MAX_MS / 1000), RECORD_RATE);
+// partialShown says whether the live transcription line is shown: only while
+// the microphone listens or the recording is being sent.
+export function partialShown({ recording, sending } = {}) {
+  return !!(recording || sending);
 }
 
 // carPhase is what the car mode shows on its microphone, most urgent first:

@@ -14,7 +14,7 @@ import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnde
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
-import { downsample, wavFile, recordChunks, pcmToFloat, Player, recordWAV, RECORD_RATE, carPhase } from './voice.js';
+import { downsample, pcmToFloat, Player, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, partialShown, carPhase } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -800,9 +800,6 @@ export async function run(log) {
   check('read scale bad value', readScale(NaN, 0) === 1 && readScale(undefined, 1) === 1.15);
   check('downsample 48k to 16k', downsample(new Float32Array([0, .5, 1, -1, -1, -1]), 48000, 16000).join() === '16384,-32767');
   check('downsample clips', downsample(new Float32Array([2, 2, 2]), 48000, 16000).join() === '32767');
-  check('wav header', (() => { const w = wavFile(new Int16Array(10), 16000); const v = new DataView(w.buffer); return w.length === 64 && String.fromCharCode(...w.slice(0, 4)) === 'RIFF' && String.fromCharCode(...w.slice(8, 12)) === 'WAVE' && v.getUint32(24, true) === 16000 && v.getUint16(22, true) === 1 && v.getUint16(34, true) === 16 && v.getUint32(40, true) === 20 && v.getUint32(4, true) === 56; })());
-  check('record chunks', recordChunks(new Uint8Array(600 * 1024)).map(c => c.length).join() === '262144,262144,90112');
-  check('record chunks of nothing', recordChunks(new Uint8Array(0)).length === 1);
   check('pcm to float', pcmToFloat(new Uint8Array([0xff, 0x7f, 0x00, 0x80])).join() === String([32767 / 32768, -1]));
   check('pcm to float odd byte', pcmToFloat(new Uint8Array([0, 0, 1])).length === 1);
   check('detail markers hidden', stripDetailMarkers('a\n<!-- details -->\nb\n <!-- /details --> \nc') === 'a\nb\nc');
@@ -848,8 +845,53 @@ export async function run(log) {
     check('player: not speaking once the audio is over', was && !t.speaking);
     ctx.currentTime = 0;
   }
-  check('record WAV capped at 60 s', recordWAV(new Float32Array(48000 * 61), 48000).length === 44 + 60 * RECORD_RATE * 2);
-  check('record WAV short', recordWAV(new Float32Array(48000), 48000).length === 44 + RECORD_RATE * 2);
+  check('record rate and chunk', RECORD_RATE === 24000 && LIVE_CHUNK === 6000 && RECORD_MAX_MS === 60000);
+  {
+    // The resampler cut in any pieces gives the same samples as all at once.
+    let seed = 7;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 1073741824 - 1; };
+    const all = Float32Array.from({ length: 10000 }, rnd);
+    for (const from of [48000, 44100]) {
+      const whole = downsample(all, from, 24000).join();
+      for (const size of [1, 127, 4096]) {
+        const r = new Resampler(from, 24000);
+        const out = [];
+        for (let i = 0; i < all.length; i += size) out.push(...r.push(all.subarray(i, i + size)));
+        check(`resampler chunked = whole (${from}, ${size})`, out.join() === whole, `${out.length} vs ${whole.split(',').length}`);
+      }
+    }
+  }
+  {
+    const sent = [];
+    const lr = new LiveRecord(48000, p => sent.push(p));
+    lr.push(new Float32Array(30000));
+    check('live record chunks', sent.length === 2 && sent[0].seq === 1 && sent[1].seq === 2 &&
+      sent.every(p => p.data.length === 12000 && !p.last), JSON.stringify(sent.map(p => [p.seq, p.data.length, p.last])));
+    lr.end();
+    check('live record end sends the rest', sent.length === 3 && sent[2].seq === 3 && sent[2].data.length === 6000 && sent[2].last === true);
+    const s16 = [];
+    const one = new LiveRecord(24000, p => s16.push(p));
+    one.push(new Float32Array([0.5, -1]));
+    one.end();
+    const v = new DataView(s16[0].data.buffer, s16[0].data.byteOffset);
+    check('live record is s16le', s16[0].data.length === 4 && v.getInt16(0, true) === 16384 && v.getInt16(2, true) === -32767);
+  }
+  {
+    const sent = [];
+    const lr = new LiveRecord(48000, p => sent.push(p));
+    for (let i = 0; i < 61; i++) lr.push(new Float32Array(48000));
+    lr.end();
+    const total = sent.reduce((k, p) => k + p.data.length, 0);
+    check('live record capped at 60 s', total === 60 * 24000 * 2 && sent[sent.length - 1].last === true, String(total));
+  }
+  {
+    const sent = [];
+    const lr = new LiveRecord(48000, p => sent.push(p));
+    lr.end();
+    check('live record end empty', sent.length === 1 && sent[0].seq === 1 && sent[0].data.length === 0 && sent[0].last === true);
+  }
+  check('partial shown only while listening or sending', partialShown({ recording: true }) && partialShown({ sending: true }) &&
+    !partialShown({}) && !partialShown({ recording: false, sending: false }));
   check('car phase', carPhase({ recording: true, speaking: true }) === 'listening' &&
     carPhase({ sending: true, speaking: true }) === 'sending' &&
     carPhase({ speaking: true, agent: 'working' }) === 'speaking' &&

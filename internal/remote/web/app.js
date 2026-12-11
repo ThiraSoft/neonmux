@@ -9,7 +9,7 @@ import { startScan } from './pair.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
-import { Player, Recorder, Awake, recordWAV, recordChunks, RECORD_MAX_MS, carPhase } from './voice.js';
+import { Player, Recorder, Awake, LiveRecord, RECORD_MAX_MS, carPhase, partialShown } from './voice.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 
@@ -55,6 +55,7 @@ const S = {
   recID: 0,          // the recording being made or sent
   recording: false,
   recTimer: 0,
+  liveRec: null,     // the recording being sent as it is made (voice.js LiveRecord)
   heard: '',         // what the daemon understood, shown until sent or dropped
   sending: false,    // a recording went, the daemon has not said what it understood
   animTimer: 0,
@@ -412,7 +413,13 @@ function setCarWanted(key, on) {
   } catch { /* private mode: not kept */ }
 }
 
-function carStatus(text) { $('t-car-status').textContent = text; }
+// carStatus writes the line under the microphone; partial marks words still
+// being heard, shown dimmed until the final text replaces them.
+function carStatus(text, partial = false) {
+  const el = $('t-car-status');
+  el.textContent = text;
+  el.classList.toggle('partial', partial && !!text);
+}
 
 // carAnimate shows what the car mode is doing (voice.js carPhase).
 function carAnimate() {
@@ -513,12 +520,17 @@ async function micStart() {
   S.recording = true;
   micUI();
   carStatus('');
-  send(T.Record, { id, seq: 0 });
+  send(T.Record, { id, seq: 0, live: true });
+  const rec = new LiveRecord(S.audio.sampleRate, p => {
+    if (S.conn) send(T.Record, { id, seq: p.seq, data: b64u(p.data), last: p.last });
+  });
+  S.liveRec = rec;
   try {
-    await S.recorder.start();
+    await S.recorder.start(f => rec.push(f));
   } catch {
     if (S.recID !== id || !S.recording) return;
     S.recording = false;
+    S.liveRec = null;
     micUI();
     send(T.Record, { id, cancel: true });
     S.player.release();
@@ -529,20 +541,19 @@ async function micStart() {
   S.recTimer = setTimeout(micSend, RECORD_MAX_MS);
 }
 
-// micSend ends the recording and sends it as a 16 kHz WAV.
+// micSend ends the recording: its last piece goes with Last, and the
+// daemon answers with the final text.
 function micSend() {
   if (!S.recording) return;
   clearTimeout(S.recTimer);
   S.recording = false;
   micUI();
-  const samples = S.recorder.stop();
+  S.recorder.stop();
   // The microphone may have left the context suspended (iOS): playback
   // must go on.
   if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
-  const wav = recordWAV(samples, S.audio.sampleRate);
-  const parts = recordChunks(wav);
-  parts.forEach((p, i) => send(T.Record, { id: S.recID, seq: i + 1, data: b64u(p), last: i === parts.length - 1 }));
-  carStatus('');
+  if (S.liveRec) S.liveRec.end();
+  S.liveRec = null;
   S.sending = true;
   carAnimate();
   S.player.release();
@@ -554,6 +565,7 @@ function micCancel(tell = true) {
   S.recording = false;
   micUI();
   S.recorder.stop();
+  S.liveRec = null;
   if (tell && S.conn) send(T.Record, { id: S.recID, cancel: true });
   S.player.release();
   carStatus('');
@@ -568,6 +580,11 @@ const CAR_STATUS = {
 
 function voiceStatus(msg) {
   if (!S.car || !msg || typeof msg.kind !== 'string') return;
+  if (msg.kind === 'partial') {
+    // Late words of a recording dropped or already answered stay hidden.
+    if (partialShown(S) && typeof msg.text === 'string') carStatus(msg.text, true);
+    return;
+  }
   if (msg.kind !== 'nohook') S.sending = false;
   if (msg.kind === 'heard') heardShow(typeof msg.text === 'string' ? msg.text.trim() : '');
   else if (CAR_STATUS[msg.kind]) carStatus(CAR_STATUS[msg.kind]);
