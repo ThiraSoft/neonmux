@@ -6,6 +6,8 @@ An agent asks a question while you are on the couch, at the other end of the fla
 - **New terminal**: `+ New terminal` opens a shell in your home directory, which shows up as a new pane on the desktop (in the garage if no window is open).
 - **Typing**: the text field grows up to five lines and sends its text followed by `enter` when you press the `⏎` button next to it. The keyboard's return is a new line in the field. The return goes a moment after the text, since a program that reads both at once can take it for a new line (Claude Code does, with a long text). A text pasted over several lines goes as a bracketed paste when the program asked for it, so a shell does not run it line by line and Claude gets it in one block. Above the field, a row of keys the iOS keyboard lacks: `esc`, `tab`, `ctrl`, `⇧`, `alt`, `^C`, the four arrows and backspace. They all go to the terminal, even with text in the field. `ctrl`, `⇧` and `alt` hold for the next key, from the row or the keyboard. With one of them armed, `⏎` is a key for the terminal (`⇧` then `⏎` for shift+enter). Backspace repeats while held. `^C` needs a long press, since it can end an agent; for the next 3 seconds a tap sends a second one, for the programs that ask for it twice.
 - **Agents waiting**: a dot in the title gives the state of this terminal's agent, next to its place among the terminals (`2/3`). An agent waiting in another terminal shows as a banner that leads to it. When this terminal's agent asks a question and its menu is on screen (`1. Yes`, `2. No`, or a `(y/n)`), its answers become buttons above the keys.
+- **Reading view**: the book button shows the conversation of the terminal's agent (Claude Code) as text, its markdown rendered, in place of the terminal. `A−` and `A+` change its text size, kept on the phone.
+- **Car mode**: talk to the agent and hear it answer, see [below](#car-mode).
 - **Notifications**: see [below](#notifications).
 - **Scrolling**: one finger scrolls the scrollback. In a full-screen program (Claude Code, nvim, less), the same gesture goes to the program, as wheel events when it reads the mouse and as arrow keys otherwise, the way the window does it. Two fingers zoom up to 3×. "Copy" puts the visible text on the clipboard. A long press selects a line and dragging extends the selection, by whole lines, for its own Copy button.
 - **Switching terminals**: a double tap goes to the next terminal on the right half of the screen and to the previous one on the left, in the order of the list, blocked agents first. Switching resets the zoom, and with a single terminal the double tap only does that. Terminals slide from one to the other, which the terminal list can turn off.
@@ -74,6 +76,20 @@ Pairing again is not the answer, the passkey still works. The app keeps trying o
 - **The machine restarted.** Remote control is off after a real restart of the daemon (a reboot, say; a hot restart keeps it). Turn it on with `neonmux remote on`, or set `"remote": true` to have it on from the start. With that setting, the daemon keeps running without a window and restores the terminals of the last layout when it starts, provided something starts it at boot.
 - **Its address changed.** The app learns the current addresses each time it connects, and keeps the ones it knew. A machine with only a LAN address that changed while the phone was away cannot be found: Tailscale on that machine gives it an address that stays, otherwise a pairing brings the new one.
 
+## Car mode
+
+In the reading view, the car button turns the phone into something you can use without reading: the screen stays on, the text gets bigger, and a large microphone button sits at the bottom.
+
+- **Talking**: a tap on the microphone listens, a second tap sends, `Annuler` drops it. A recording stops by itself after 60 seconds. What you said is written to the terminal followed by `enter`, as if you had typed it, and shows under the microphone. Tapping the microphone also silences what was being said.
+- **Hearing**: from then on, each new message of the agent is read out loud, sentence by sentence, as it arrives. Code blocks and tables are never read. A tap on the conversation passes the sentence being said; the car button off stops everything.
+- **The other agents**: when an agent in another terminal finishes, fails or starts waiting, a short sentence says so ("golem attend une permission"), between two sentences, never in the middle of one.
+- **Dead zones**: the car mode survives a dropped connection for 5 minutes. When the phone is back, it first says what the other agents did meanwhile, in one sentence, then reads the messages that came. Past 5 minutes nothing is caught up.
+- **Leaving the app**: iOS stops a web page's sound when it goes to the background or the screen locks, so the car mode only works with the app on screen.
+
+**Claude speaking for the ear.** Read out loud, a reply written for the screen is long and full of paths. `neonmux voice-hook install` adds a hook to Claude Code's `~/.claude/settings.json` (`UserPromptSubmit`, nothing else is touched; `neonmux voice-hook uninstall` removes it). On each message, the hook asks the daemon whether a phone is in car mode on this terminal; only then does Claude get an instruction: say what matters in plain spoken sentences, put what is meant to be read (code, tables, paths, long explanations) in code blocks, tables, or between a `<!-- details -->` line and a `<!-- /details -->` line. The reading view hides those markers. Everywhere else, and outside neonmux, the hook prints nothing. Without the hook, or for a Claude started before it was installed, the car mode reads each message only up to its first code block, table, heading or rule, and the phone reminds you of the command.
+
+**The voice service.** Listening and speaking happen on the machine, not on the phone and not in a cloud: the daemon passes the recording to a local voice service and asks it for speech, and only the audio goes through the remote control's connection. neonmux expects [gladyss](https://github.com/ThiraSoft/gladyss) (French voice, Kyutai models run by golem on the CPU), installed with its `install.sh`. Transcription needs the `stt-1b-en_fr` model, downloaded once and given to gladyss, as its README explains. The address is `voice_url` (below). Without the service, the car mode still keeps the screen on and the text big, and says "Voix indisponible".
+
 ## Configuration
 
 In `~/.config/neonmux/config.json`:
@@ -84,6 +100,7 @@ In `~/.config/neonmux/config.json`:
 | `remote_idle_off` | `30` | minutes without a phone connected before it turns off (`0` = never; the old `"30m"` string form still works) |
 | `remote_port` | `8007` | the UDP port of WebTransport |
 | `remote_page_port` | `8006` | the local port of the page, on 127.0.0.1; `tailscale serve` publishes it 1000 above (9006) |
+| `voice_url` | `http://127.0.0.1:8420` | the voice service of the car mode (gladyss) |
 
 These keys are read when the daemon starts (`neonmux restart-server` applies a change). With `"remote": true`, you will likely want `"remote_idle_off": 0` too, so the phone always finds the machine. Pairing always stays a gesture in front of the machine.
 
@@ -94,6 +111,7 @@ neonmux remote on               # start listening
 neonmux remote off              # stop, and cut the phones connected
 neonmux remote status           # state, addresses, tailscale serve command, phones, recent connections
 neonmux remote revoke iPhone    # unpair a phone, by name or by the id from status
+neonmux voice-hook install      # let Claude speak for the car mode (voice-hook uninstall removes it)
 ```
 
 ## Limits
