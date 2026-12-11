@@ -463,14 +463,7 @@ function carSentShown() {
 function carStart() {
   if (!S.reading || S.car === S.reading) return;
   S.car = S.reading;
-  if (!S.audio) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) {
-      S.audio = new AC();
-      S.player = new Player(S.audio);
-      S.recorder = new Recorder(S.audio);
-    }
-  }
+  if (!S.audio) carAudio();
   if (S.audio && S.audio.state !== 'running') S.audio.resume().catch(() => {});
   if (S.player) S.player.reset();
   S.awake = S.awake || new Awake();
@@ -514,9 +507,24 @@ function micUI() {
 
 // micStart listens: what was being said stops, here and in the daemon's
 // queue (the first piece of a recording empties it).
+// carAudio makes the sound of the car mode anew: its AudioContext, player
+// and recorder. In a tap (iOS lets only a tap start the sound).
+function carAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  if (S.audio) S.audio.close().catch(() => {});
+  if (S.player) S.player.stop();
+  S.audio = new AC();
+  S.player = new Player(S.audio);
+  S.recorder = new Recorder(S.audio);
+  S.audioBroken = false;
+}
+
 async function micStart() {
   if (!S.car || S.recording || !S.recorder) return;
-  if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
+  // Another app that took the sound (a video) leaves the context
+  // interrupted, or running and deaf: a new one, made in this tap, hears.
+  if (S.audioBroken || S.audio.state !== 'running') carAudio();
   S.player.stop();
   S.player.hold();
   S.recID = (S.recID + 1) >>> 0 || 1;
@@ -531,8 +539,10 @@ async function micStart() {
     if (S.conn) send(T.Record, { id, seq: p.seq, data: b64u(p.data), last: p.last });
   });
   S.liveRec = rec;
+  let blocks = 0;
   try {
     await S.recorder.start(f => {
+      blocks++;
       rec.push(f);
       if (!S.hearing && S.recID === id && S.recording && hasSound(f)) {
         S.hearing = true;
@@ -551,6 +561,14 @@ async function micStart() {
   }
   if (S.recID !== id || !S.recording) { S.recorder.stop(); return; }
   S.recTimer = setTimeout(micSend, RECORD_MAX_MS);
+  // Nothing at all from the microphone: the sound was taken away. The next
+  // tap starts it again.
+  setTimeout(() => {
+    if (S.recID !== id || !S.recording || blocks) return;
+    S.audioBroken = true;
+    micCancel();
+    carStatus('Micro coupé par une autre app : touche encore');
+  }, 1500);
 }
 
 // micSend ends the recording: its last piece goes with Last, and the
@@ -2126,6 +2144,9 @@ function wireUI() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       if (!S.authing) toBackground();
+      // Another app may take the sound meanwhile: the next tap on the
+      // microphone makes it anew rather than listen to a deaf context.
+      if (S.audio) S.audioBroken = true;
       return;
     }
     clearTimeout(S.hiddenTimer);
