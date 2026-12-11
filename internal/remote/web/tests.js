@@ -12,7 +12,7 @@ import { signThenSend } from './deliver.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails, ago } from './machines.js';
 import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnder, fitPan, selectedLines } from './term.js';
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
-import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks } from './ui.js';
+import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 import { mdTree, toDOM } from './md.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
@@ -789,5 +789,8 @@ export async function run(log) {
       links[1].attrs.href === undefined, JSON.stringify(links.map(l => l.attrs)));
   }
 
+  check('read scale up', readScale(1, 1) === 1.15);
+  check('read scale clamps', readScale(1.6, 1) === 1.6 && readScale(0.85, -1) === 0.85);
+  check('read scale bad value', readScale(NaN, 0) === 1 && readScale(undefined, 1) === 1.15);
   return { pass, fail };
 }

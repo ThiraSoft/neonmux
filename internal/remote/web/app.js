@@ -10,7 +10,7 @@ import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
-import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks } from './ui.js';
+import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 
 const RESUME_WINDOW = 5 * 60 * 1000 - 15000; // resume.go: 5 min after the last disconnect
 const RESUME_LIFE = 12 * 3600 * 1000 - 60000; // resume.go: 12 h after issue
@@ -335,6 +335,14 @@ function chatAtBottom() {
   return c.scrollHeight - c.scrollTop - c.clientHeight < 40;
 }
 
+// The reading view's text size, kept on the phone.
+function scaleText(step) {
+  let v = 1;
+  try { v = readScale(Number(localStorage.getItem('nmx_read_scale')), step); } catch { v = readScale(1, step); }
+  try { localStorage.setItem('nmx_read_scale', String(v)); } catch { /* private mode: not kept */ }
+  $('t-chat').style.setProperty('--read-scale', String(v));
+}
+
 function startReading() {
   if (!S.key || !S.conn || S.veiled) return;
   S.reading = S.key;
@@ -343,6 +351,7 @@ function startReading() {
   $('t-chat').hidden = false;
   $('band').classList.add('reading');
   $('t-read').setAttribute('aria-pressed', 'true');
+  $('t-smaller').hidden = $('t-bigger').hidden = false;
   send(T.Reading, { pane: S.key, on: true });
   bottomButton();
   title();
@@ -364,6 +373,7 @@ function stopReading(tell = true) {
   $('t-chat').replaceChildren();
   $('band').classList.remove('reading');
   $('t-read').setAttribute('aria-pressed', 'false');
+  $('t-smaller').hidden = $('t-bigger').hidden = true;
   bottomButton();
   title();
 }
@@ -1532,6 +1542,9 @@ function wireUI() {
     S.wheelUp = 0;
     bottomButton();
   });
+  scaleText(0);
+  $('t-smaller').addEventListener('click', () => scaleText(-1));
+  $('t-bigger').addEventListener('click', () => scaleText(1));
   $('t-read').addEventListener('click', () => {
     if (!S.reading) { startReading(); return; }
     S.readPanes.delete(S.reading);

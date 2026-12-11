@@ -323,3 +323,14 @@ export function renderSessions(list, current, onPick, onNew, pending) {
     ul.append(li);
   }
 }
+
+// The text sizes of the reading view, as a factor of the default size.
+const READ_SCALES = [0.85, 1, 1.15, 1.3, 1.45, 1.6];
+
+// readScale moves the reading view's text size one notch up (1), down (-1) or
+// not at all (0), within READ_SCALES; a value it does not know counts as 1.
+export function readScale(current, step) {
+  let i = READ_SCALES.indexOf(current);
+  if (i < 0) i = 1;
+  return READ_SCALES[Math.max(0, Math.min(READ_SCALES.length - 1, i + step))];
+}
