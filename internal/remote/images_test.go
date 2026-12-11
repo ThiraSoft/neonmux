@@ -5,14 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"net"
 	"net/netip"
-	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -39,6 +37,13 @@ type imgConn struct {
 	h      *fakeHost
 	client *testClient
 	raw    net.Conn
+	frames chan imgFrame // read by one goroutine: whole frames only
+}
+
+type imgFrame struct {
+	typ     uint8
+	payload []byte
+	err     error
 }
 
 func newImgConn(t *testing.T, h *fakeHost) *imgConn {
@@ -51,23 +56,34 @@ func newImgConn(t *testing.T, h *fakeHost) *imgConn {
 	t.Cleanup(cancel)
 	go r.serveConn(ctx, sRw, origin, netip.MustParseAddr("192.168.1.100"))
 	authenticateClient(t, client, r, origin)
-	return &imgConn{h: h, client: client, raw: cRw}
+	c := &imgConn{h: h, client: client, raw: cRw, frames: make(chan imgFrame, 64)}
+	// A read deadline that fell in the middle of a frame left the next
+	// read inside it (seen on a slow CI runner): frames are read whole by
+	// one goroutine, and next waits on them instead.
+	go func() {
+		for {
+			typ, payload, err := readFrame(cRw)
+			c.frames <- imgFrame{typ, payload, err}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return c
 }
 
 // next reads the next message within d; ok is false on timeout.
 func (c *imgConn) next(t *testing.T, d time.Duration) (typ uint8, payload []byte, ok bool) {
 	t.Helper()
-	_ = c.raw.SetReadDeadline(time.Now().Add(d))
-	defer func() { _ = c.raw.SetReadDeadline(time.Time{}) }()
-	typ, payload, err := readFrame(c.raw)
-	if err != nil {
-		var ne net.Error
-		if errors.As(err, &ne) && ne.Timeout() || errors.Is(err, os.ErrDeadlineExceeded) {
-			return 0, nil, false
+	select {
+	case f := <-c.frames:
+		if f.err != nil {
+			t.Fatalf("readFrame: %v", f.err)
 		}
-		t.Fatalf("readFrame: %v", err)
+		return f.typ, f.payload, true
+	case <-time.After(d):
+		return 0, nil, false
 	}
-	return typ, payload, true
 }
 
 // images collects the ImageMsg read until nothing comes for d.
