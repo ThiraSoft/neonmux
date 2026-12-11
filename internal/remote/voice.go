@@ -141,6 +141,17 @@ func (r *Remote) VoiceAsk(pane string) bool {
 // PCM at 16 kHz, and the 44 bytes of the WAV header.
 const maxRecord = 60*16000*2 + 44
 
+// maxLiveRecord is the longest live recording: 60 s of 16-bit mono PCM at
+// liveRate.
+const maxLiveRecord = 60 * liveRate * 2
+
+// warmWAV is a tenth of a second of silence, transcribed when a car mode
+// starts so that gladyss loads its model before the first words.
+var warmWAV = pcmWAV(make([]byte, liveRate/10*2), liveRate)
+
+// warmTimeout bounds the warm-up: loading the model takes a few seconds.
+const warmTimeout = 30 * time.Second
+
 // connVoiceOut is the voiceOut of a phone's connection.
 type connVoiceOut struct{ w io.Writer }
 
@@ -205,6 +216,13 @@ func (r *Remote) voiceOn(device, pane string, out voiceOut) {
 	if fresh {
 		f.poll() // the transcript as it is now is history
 		go f.run(every)
+		if svc := r.voiceSvc; svc != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), warmTimeout)
+				defer cancel()
+				_, _ = svc.Transcribe(ctx, warmWAV)
+			}()
+		}
 	}
 	f.attach(out)
 	if !voicehook.Installed(filepath.Join(r.chatHome, "settings.json")) {
@@ -286,6 +304,17 @@ type recording struct {
 	next    int // the Seq expected next
 	data    []byte
 	refused bool // too long or out of order: answered "empty" at the end
+
+	isLive bool              // raw PCM at liveRate, sent as the user speaks
+	live   liveTranscription // its transcription on the way, nil if none
+}
+
+// drop ends the live transcription of the recording, if any.
+func (rec *recording) drop() {
+	if rec != nil && rec.live != nil {
+		rec.live.Abort()
+		rec.live = nil
+	}
 }
 
 // recordResult is the transcription of a recording, for pane.

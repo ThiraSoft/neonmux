@@ -664,6 +664,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 	r.voiceBack(authedDeviceID)
 	defer r.voiceLost(authedDeviceID, phoneVoice)
 	var rec *recording // the recording being received
+	defer func() { rec.drop() }()
 	recordCh := make(chan recordResult, 1)
 
 	watcher := &connWatcher{
@@ -1505,6 +1506,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				}
 				f := r.follower(authedDeviceID)
 				if rm.Cancel || f == nil {
+					rec.drop()
 					rec = nil
 					continue
 				}
@@ -1512,17 +1514,35 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					if rm.Seq != 0 {
 						continue // the end of a recording dropped or cancelled
 					}
-					rec = &recording{id: rm.ID}
+					rec.drop() // a new recording replaces one never finished
+					rec = &recording{id: rm.ID, isLive: rm.Live}
 					f.flush() // the phone stopped playing to listen
+					if rm.Live && r.voiceSvc != nil {
+						// The words understood so far go to the phone as
+						// they come; partial never runs after Abort or
+						// Finish returns.
+						rec.live = r.voiceSvc.TranscribeLive(context.Background(), liveRate, func(text string) {
+							_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "partial", Text: text})
+						})
+					}
+				}
+				limit := maxRecord
+				if rec.isLive {
+					limit = maxLiveRecord
 				}
 				if rm.Seq != rec.next || rec.refused {
 					rec.refused = true
+					rec.drop()
 				} else {
 					rec.next++
-					if len(rec.data)+len(rm.Data) > maxRecord {
+					if len(rec.data)+len(rm.Data) > limit {
 						rec.refused, rec.data = true, nil
+						rec.drop()
 					} else {
 						rec.data = append(rec.data, rm.Data...)
+						if rec.live != nil && len(rm.Data) > 0 {
+							rec.live.Write(rm.Data)
+						}
 					}
 				}
 				if !rm.Last {
@@ -1542,7 +1562,30 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), transcribeTimeout)
 					defer cancel()
-					text, err := svc.Transcribe(ctx, done.data)
+					// A phone gone takes its transcription with it.
+					go func() {
+						select {
+						case <-connDone:
+							cancel()
+						case <-ctx.Done():
+						}
+					}()
+					var text string
+					var err error
+					switch {
+					case done.live != nil:
+						text, err = done.live.Finish(ctx)
+						if err != nil && ctx.Err() == nil {
+							// The live route failed (an older gladyss, one
+							// busy, a cut): the whole recording goes the
+							// usual way.
+							text, err = svc.Transcribe(ctx, pcmWAV(done.data, liveRate))
+						}
+					case done.isLive:
+						text, err = svc.Transcribe(ctx, pcmWAV(done.data, liveRate))
+					default:
+						text, err = svc.Transcribe(ctx, done.data)
+					}
 					select {
 					case recordCh <- recordResult{pane: pane, text: text, err: err}:
 					case <-connDone:

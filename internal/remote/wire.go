@@ -204,13 +204,16 @@ type VoiceMsg struct {
 }
 
 // RecordMsg is piece Seq (from 0) of recording ID, a WAV file; Last ends it
-// and Cancel drops it.
+// and Cancel drops it. Live on piece 0 makes it a live recording: the pieces
+// are raw 16-bit mono PCM at 24 kHz, sent as the user speaks, and the daemon
+// answers partial statuses while they come.
 type RecordMsg struct {
 	ID     uint32   `json:"id"`
 	Seq    int      `json:"seq"`
 	Data   b64Bytes `json:"data,omitempty"`
 	Last   bool     `json:"last,omitempty"`
 	Cancel bool     `json:"cancel,omitempty"`
+	Live   bool     `json:"live,omitempty"`
 }
 
 // AudioMsg is a piece of speech for the phone in car mode: 16-bit mono PCM
@@ -228,9 +231,10 @@ type VoiceStopMsg struct {
 	Seq uint32 `json:"seq"`
 }
 
-// VoiceStatusMsg is the status line under the phone's microphone: heard
-// (Text is what was understood), empty, down (no voice service), nohook, or
-// blocked (understood, not typed: the agent waits on a menu).
+// VoiceStatusMsg is the status line under the phone's microphone: partial
+// (Text is what is understood so far of a live recording), heard (Text is
+// what was understood), empty, down (no voice service), nohook, or blocked
+// (understood, not typed: the agent waits on a menu).
 type VoiceStatusMsg struct {
 	Kind string `json:"kind"`
 	Text string `json:"text,omitempty"`

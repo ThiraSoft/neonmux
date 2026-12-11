@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,9 +61,17 @@ type recordSpeech struct {
 	mu2   sync.Mutex
 	got   [][]byte
 	calls chan struct{}
+
+	liveErr error        // what Finish of a live transcription returns
+	aborts  atomic.Int32 // live transcriptions aborted
+	warm    atomic.Int32 // warm-ups of the model (not counted in got)
 }
 
 func (s *recordSpeech) Transcribe(_ context.Context, wav []byte) (string, error) {
+	if bytes.Equal(wav, warmWAV) {
+		s.warm.Add(1)
+		return "", nil
+	}
 	s.mu2.Lock()
 	s.got = append(s.got, wav)
 	s.mu2.Unlock()
