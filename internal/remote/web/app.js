@@ -2179,6 +2179,11 @@ function setupViewport() {
   });
   // The bars above and below the terminal come and go: the canvas follows.
   new ResizeObserver(() => { if (S.term) S.term.resize(); }).observe($('band'));
+  // The car panel grows with what it shows (the words heard): what sits
+  // above it follows.
+  new ResizeObserver(() => {
+    $('band').style.setProperty('--car-panel', $('t-car-panel').offsetHeight + 'px');
+  }).observe($('t-car-panel'));
   // A field of a sheet stays in sight once the keyboard is up.
   document.addEventListener('focusin', e => {
     const f = e.target;
