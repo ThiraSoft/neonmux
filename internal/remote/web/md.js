@@ -116,10 +116,17 @@ function emit(out, stack, n) {
   if (top) top.kids.push(n); else out.push(n);
 }
 
+// stripDetailMarkers drops the lines <!-- details --> and <!-- /details -->
+// that the car mode's agent writes around what is only to be read: with
+// html off, they would show as text.
+export function stripDetailMarkers(src) {
+  return src.split('\n').filter(l => !/^\s*<!-- \/?details -->\s*$/.test(l)).join('\n');
+}
+
 // mdTree turns markdown into a list of nodes.
 export function mdTree(src) {
   const out = [];
-  walk(md.parse(String(src == null ? '' : src), {}), out, []);
+  walk(md.parse(stripDetailMarkers(String(src == null ? '' : src)), {}), out, []);
   return out;
 }
 

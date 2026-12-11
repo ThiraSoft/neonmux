@@ -13,7 +13,8 @@ import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeC
 import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnder, fitPan, selectedLines } from './term.js';
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
-import { mdTree, toDOM } from './md.js';
+import { mdTree, toDOM, stripDetailMarkers } from './md.js';
+import { downsample, wavFile, recordChunks, pcmToFloat } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -797,5 +798,14 @@ export async function run(log) {
   check('read scale up', readScale(1, 1) === 1.15);
   check('read scale clamps', readScale(1.6, 1) === 1.6 && readScale(0.85, -1) === 0.85);
   check('read scale bad value', readScale(NaN, 0) === 1 && readScale(undefined, 1) === 1.15);
+  check('downsample 48k to 16k', downsample(new Float32Array([0, .5, 1, -1, -1, -1]), 48000, 16000).join() === '16384,-32767');
+  check('downsample clips', downsample(new Float32Array([2, 2, 2]), 48000, 16000).join() === '32767');
+  check('wav header', (() => { const w = wavFile(new Int16Array(10), 16000); const v = new DataView(w.buffer); return w.length === 64 && String.fromCharCode(...w.slice(0, 4)) === 'RIFF' && String.fromCharCode(...w.slice(8, 12)) === 'WAVE' && v.getUint32(24, true) === 16000 && v.getUint16(22, true) === 1 && v.getUint16(34, true) === 16 && v.getUint32(40, true) === 20 && v.getUint32(4, true) === 56; })());
+  check('record chunks', recordChunks(new Uint8Array(600 * 1024)).map(c => c.length).join() === '262144,262144,90112');
+  check('record chunks of nothing', recordChunks(new Uint8Array(0)).length === 1);
+  check('pcm to float', pcmToFloat(new Uint8Array([0xff, 0x7f, 0x00, 0x80])).join() === String([32767 / 32768, -1]));
+  check('pcm to float odd byte', pcmToFloat(new Uint8Array([0, 0, 1])).length === 1);
+  check('detail markers hidden', stripDetailMarkers('a\n<!-- details -->\nb\n <!-- /details --> \nc') === 'a\nb\nc');
+  check('detail markers in the tree', !JSON.stringify(mdTree('a\n\n<!-- details -->\n\nb')).includes('details'));
   return { pass, fail };
 }

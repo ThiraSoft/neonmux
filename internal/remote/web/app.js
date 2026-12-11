@@ -9,6 +9,7 @@ import { startScan } from './pair.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
+import { Player, Recorder, Awake, downsample, wavFile, recordChunks, RECORD_RATE, RECORD_MAX_MS } from './voice.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 
@@ -46,6 +47,15 @@ const S = {
   veiled: false,     // the terminal is hidden until the next authentication
   reading: null,     // the terminal whose conversation the reading view shows
   readPanes: new Set(), // the terminals left in the reading view: back on one, it opens again
+  car: null,         // the terminal the car mode follows (in the reading view)
+  audio: null,       // the AudioContext of the car mode, made in a tap
+  player: null,
+  recorder: null,
+  awake: null,
+  recID: 0,          // the recording being made or sent
+  recording: false,
+  recTimer: 0,
+  skipTimer: 0,
   authing: 0,        // a WebAuthn call is running: ignore visibility changes
   hiddenTimer: 0,
   pairing: null,
@@ -351,8 +361,10 @@ function startReading() {
   $('t-chat').hidden = false;
   $('band').classList.add('reading');
   $('t-read').setAttribute('aria-pressed', 'true');
-  $('t-smaller').hidden = $('t-bigger').hidden = false;
+  $('t-smaller').hidden = $('t-bigger').hidden = $('t-car').hidden = false;
+  $('t-refit').hidden = true;
   send(T.Reading, { pane: S.key, on: true });
+  if (carWanted(S.key)) carStart();
   bottomButton();
   title();
 }
@@ -367,15 +379,146 @@ function reopenReading() {
 // has to hear it (not when the connection is gone).
 function stopReading(tell = true) {
   if (!S.reading) return;
+  carStop(tell);
   if (tell && S.conn) send(T.Reading, { pane: S.reading, on: false });
   S.reading = null;
   $('t-chat').hidden = true;
   $('t-chat').replaceChildren();
   $('band').classList.remove('reading');
   $('t-read').setAttribute('aria-pressed', 'false');
-  $('t-smaller').hidden = $('t-bigger').hidden = true;
+  $('t-smaller').hidden = $('t-bigger').hidden = $('t-car').hidden = true;
+  $('t-refit').hidden = false;
   bottomButton();
   title();
+}
+
+// ---- the car mode: in the reading view, talk to the agent and hear it
+// (voice.js). The daemon follows the pane out loud; the page records and
+// plays. Kept per terminal on the phone, so it comes back with the reading
+// view (a reconnection included).
+
+function carWanted(key) {
+  try { return JSON.parse(localStorage.getItem('nmx_car') || '[]').includes(key); } catch { return false; }
+}
+
+function setCarWanted(key, on) {
+  try {
+    const list = JSON.parse(localStorage.getItem('nmx_car') || '[]').filter(k => k !== key);
+    if (on) list.push(key);
+    localStorage.setItem('nmx_car', JSON.stringify(list.slice(-20)));
+  } catch { /* private mode: not kept */ }
+}
+
+function carStatus(text) { $('t-car-status').textContent = text; }
+
+// carStart turns the car mode on for the terminal read. In a tap, it also
+// unlocks the sound (Safari wants the AudioContext made or resumed there).
+function carStart() {
+  if (!S.reading || S.car === S.reading) return;
+  S.car = S.reading;
+  if (!S.audio) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) {
+      S.audio = new AC();
+      S.player = new Player(S.audio);
+      S.recorder = new Recorder(S.audio);
+    }
+  }
+  if (S.audio && S.audio.state !== 'running') S.audio.resume().catch(() => {});
+  S.awake = S.awake || new Awake();
+  S.awake.on();
+  $('band').classList.add('car');
+  $('t-car-panel').hidden = false;
+  $('t-car').setAttribute('aria-pressed', 'true');
+  carStatus(S.audio ? '' : 'Pas de son sur ce navigateur');
+  send(T.Voice, { pane: S.car, on: true });
+}
+
+// carStop leaves the car mode; tell says whether the daemon hears it (not
+// when the connection is gone: it keeps the mode for a while).
+function carStop(tell = true) {
+  if (!S.car) return;
+  if (tell && S.conn) send(T.Voice, { pane: S.car, on: false });
+  micCancel(tell);
+  if (S.player) S.player.stop();
+  if (S.awake) S.awake.off();
+  clearTimeout(S.skipTimer);
+  S.car = null;
+  $('band').classList.remove('car');
+  $('t-car-panel').hidden = true;
+  $('t-car').setAttribute('aria-pressed', 'false');
+  carStatus('');
+}
+
+function micUI() {
+  $('t-mic').setAttribute('aria-pressed', String(S.recording));
+  $('t-mic').setAttribute('aria-label', S.recording ? 'Send' : 'Talk');
+  $('t-mic-cancel').hidden = !S.recording;
+}
+
+// micStart listens: what was being said stops, here and in the daemon's
+// queue (the first piece of a recording empties it).
+async function micStart() {
+  if (!S.car || S.recording || !S.recorder) return;
+  if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
+  S.player.stop();
+  S.player.hold();
+  S.recID = (S.recID + 1) >>> 0 || 1;
+  const id = S.recID;
+  S.recording = true;
+  micUI();
+  carStatus('Écoute…');
+  send(T.Record, { id, seq: 0 });
+  try {
+    await S.recorder.start();
+  } catch {
+    if (S.recID !== id || !S.recording) return;
+    S.recording = false;
+    micUI();
+    send(T.Record, { id, cancel: true });
+    S.player.release();
+    carStatus('Micro refusé');
+    return;
+  }
+  if (S.recID !== id || !S.recording) { S.recorder.stop(); return; }
+  S.recTimer = setTimeout(micSend, RECORD_MAX_MS);
+}
+
+// micSend ends the recording and sends it as a 16 kHz WAV.
+function micSend() {
+  if (!S.recording) return;
+  clearTimeout(S.recTimer);
+  S.recording = false;
+  micUI();
+  const samples = S.recorder.stop();
+  const wav = wavFile(downsample(samples, S.audio.sampleRate, RECORD_RATE), RECORD_RATE);
+  const parts = recordChunks(wav);
+  parts.forEach((p, i) => send(T.Record, { id: S.recID, seq: i + 1, data: b64u(p), last: i === parts.length - 1 }));
+  carStatus('…');
+  S.player.release();
+}
+
+function micCancel(tell = true) {
+  if (!S.recording) return;
+  clearTimeout(S.recTimer);
+  S.recording = false;
+  micUI();
+  S.recorder.stop();
+  if (tell && S.conn) send(T.Record, { id: S.recID, cancel: true });
+  S.player.release();
+  carStatus('');
+}
+
+const CAR_STATUS = {
+  empty: 'Rien entendu',
+  down: 'Voix indisponible',
+  nohook: 'Pour que Claude te parle vraiment : neonmux voice-hook install',
+};
+
+function voiceStatus(msg) {
+  if (!S.car || !msg || typeof msg.kind !== 'string') return;
+  if (msg.kind === 'heard') carStatus(typeof msg.text === 'string' ? msg.text : '');
+  else if (CAR_STATUS[msg.kind]) carStatus(CAR_STATUS[msg.kind]);
 }
 
 // copyable wraps a code block, a quote or a table with a button that copies
@@ -968,6 +1111,15 @@ function onMessage({ type, msg }) {
     case T.Chat:
       showChat(msg);
       break;
+    case T.Audio:
+      if (S.car && S.player) S.player.push(msg);
+      break;
+    case T.VoiceStop:
+      if (S.player) S.player.stop();
+      break;
+    case T.VoiceStatus:
+      voiceStatus(msg);
+      break;
     case T.Exited:
       S.key = null;
       S.term.reset();
@@ -1544,6 +1696,19 @@ function wireUI() {
   });
   scaleText(0);
   $('t-smaller').addEventListener('click', () => scaleText(-1));
+  $('t-car').addEventListener('click', () => {
+    if (!S.reading) return;
+    if (S.car) { setCarWanted(S.reading, false); carStop(); return; }
+    setCarWanted(S.reading, true);
+    carStart();
+  });
+  $('t-mic').addEventListener('click', () => { if (S.recording) micSend(); else micStart(); });
+  $('t-mic-cancel').addEventListener('click', () => micCancel());
+  // The car mode turned on again without a tap (a reconnection) may find
+  // the sound locked: the next touch unlocks it.
+  document.addEventListener('touchend', () => {
+    if (S.car && S.audio && S.audio.state !== 'running') S.audio.resume().catch(() => {});
+  }, { passive: true });
   $('t-bigger').addEventListener('click', () => scaleText(1));
   $('t-read').addEventListener('click', () => {
     if (!S.reading) { startReading(); return; }
@@ -1572,6 +1737,7 @@ function wireUI() {
       const now = performance.now();
       if (now - lastTap < 300 && Math.hypot(t.clientX - lastX, t.clientY - lastY) < 30) {
         lastTap = 0;
+        clearTimeout(S.skipTimer);
         e.preventDefault();
         const r = $('t-chat').getBoundingClientRect();
         stepPane(t.clientX >= r.left + r.width / 2 ? 'next' : 'prev');
@@ -1579,6 +1745,14 @@ function wireUI() {
         lastTap = now;
         lastX = t.clientX;
         lastY = t.clientY;
+        // In the car mode, a tap while it speaks passes the sentence (after
+        // the time of a double tap, which changes pane instead).
+        if (S.car && S.player && S.player.speaking) {
+          clearTimeout(S.skipTimer);
+          S.skipTimer = setTimeout(() => {
+            if (S.car && S.player && S.player.skip()) send(T.Voice, { pane: S.car, on: true, skip: true });
+          }, 300);
+        }
       }
     });
   }
@@ -1931,7 +2105,7 @@ function setupViewport() {
 // app's own files (fonts and jsQR left out), fetched past the cache. Keep in
 // step with FILES in sw.js (TestWebDevFilesInSW).
 const DEV_FILES = ['/', '/app.css', '/manifest.json', '/app.js', '/ui.js', '/store.js', '/machines.js', '/wire.js',
-  '/auth.js', '/conn.js', '/deliver.js', '/pair.js', '/term.js', '/boxdraw.js', '/chrome.js', '/md.js', '/themes.json', '/sw.js'];
+  '/auth.js', '/conn.js', '/deliver.js', '/pair.js', '/term.js', '/boxdraw.js', '/chrome.js', '/md.js', '/voice.js', '/voice-worklet.js', '/themes.json', '/sw.js'];
 
 async function buildID(v) {
   if (!/devel|dirty/.test(v)) return v;

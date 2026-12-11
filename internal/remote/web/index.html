@@ -55,6 +55,15 @@
     </button>
     <button id="t-smaller" type="button" class="icon size" aria-label="Smaller text" hidden>A−</button>
     <button id="t-bigger" type="button" class="icon size" aria-label="Bigger text" hidden>A+</button>
+    <button id="t-car" type="button" class="icon" aria-label="Car mode" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 17H3v-5l2-5h14l2 5v5h-2"></path>
+        <path d="M3 12h18"></path>
+        <circle cx="7.5" cy="17" r="2"></circle>
+        <circle cx="16.5" cy="17" r="2"></circle>
+        <path d="M9.5 17h5"></path>
+      </svg>
+    </button>
     <button id="t-read" type="button" class="icon" aria-label="Reading view" aria-pressed="false" disabled>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 7v13"></path>
@@ -78,6 +87,19 @@
     <canvas id="screen"></canvas>
     <canvas id="screen-old" hidden></canvas>
     <div id="t-chat" class="chat" hidden></div>
+    <div id="t-car-panel" class="car-panel" hidden>
+      <p id="t-car-status" class="car-status" aria-live="polite"></p>
+      <div class="car-buttons">
+        <button id="t-mic-cancel" type="button" class="mic-cancel" hidden>Annuler</button>
+        <button id="t-mic" type="button" class="mic" aria-label="Talk" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+            <path d="M5 11a7 7 0 0 0 14 0"></path>
+            <path d="M12 18v3"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
     <div id="t-hint" class="toast" hidden></div>
     <button id="t-bottom" type="button" class="to-bottom" aria-label="Scroll to bottom">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
