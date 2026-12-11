@@ -335,3 +335,23 @@ func TestClaudeChatSwitchToEmpty(t *testing.T) {
 		t.Fatalf("%d entries, changed %v; want none, changed", len(list), changed)
 	}
 }
+
+// A message typed while Claude works is not a user line: Claude Code queues
+// it and records it as an attachment of type queued_command, origin human.
+// It shows as the user's; a task notification queued the same way does not.
+func TestClaudeChatQueuedPrompt(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	entriesOf(t, c)
+	f.append("S1", `{"type":"attachment","uuid":"q1","isSidechain":false,"attachment":{"type":"queued_command","prompt":"typed **meanwhile**","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}}`+"\n")
+	f.append("S1", `{"type":"attachment","uuid":"q2","isSidechain":false,"attachment":{"type":"queued_command","prompt":"<task-notification>done</task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification"}}}`+"\n")
+	f.append("S1", `{"type":"attachment","uuid":"q3","isSidechain":false,"attachment":{"type":"date","prompt":"not a prompt"}}`+"\n")
+	f.append("S1", `{"type":"attachment","uuid":"q4","isSidechain":true,"attachment":{"type":"queued_command","prompt":"a subagent's","origin":{"kind":"human"}}}`+"\n")
+	list, changed := entriesOf(t, c)
+	if !changed || len(list) != 4 {
+		t.Fatalf("%d entries (changed %v), want 4: %+v", len(list), changed, list)
+	}
+	if got, want := list[3], (ChatEntry{ID: "q1", Role: "user", Text: "typed **meanwhile**"}); got != want {
+		t.Fatalf("last entry %+v, want %+v", got, want)
+	}
+}

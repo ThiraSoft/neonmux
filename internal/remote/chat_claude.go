@@ -33,6 +33,13 @@ type claudeLine struct {
 		// Content is a string (a user message) or an array of blocks.
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
+	Attachment struct {
+		Type   string `json:"type"`
+		Prompt string `json:"prompt"`
+		Origin struct {
+			Kind string `json:"kind"`
+		} `json:"origin"`
+	} `json:"attachment"`
 }
 
 // claudeBlock is one block of a message's content: the text shown, or the
@@ -214,6 +221,20 @@ func (c *claudeChat) parseLine(line []byte) bool {
 	}
 	if l.IsSidechain || l.IsMeta {
 		return false // a subagent's turn, or Claude's own note
+	}
+	if l.Type == "attachment" {
+		// A message typed while Claude works is queued and recorded as an
+		// attachment of type queued_command, origin human. It shows as the
+		// user's; anything else queued the same way (a task notification)
+		// does not.
+		if l.Attachment.Type == "queued_command" && l.Attachment.Origin.Kind == "human" {
+			if l.Attachment.Prompt == "" {
+				return false
+			}
+			c.add(ChatEntry{ID: l.UUID, Role: "user", Text: clipChatText(l.Attachment.Prompt)})
+			return true
+		}
+		return false
 	}
 	if l.Type != "user" && l.Type != "assistant" {
 		return false
