@@ -1,0 +1,375 @@
+package remote
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"encoding/json"
+	"net"
+	"net/netip"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ThiraSoft/neonmux/vt"
+)
+
+func TestVoiceFramesRoundTrip(t *testing.T) {
+	msgs := []struct {
+		typ uint8
+		msg any
+		new func() any
+	}{
+		{wVoice, VoiceMsg{Pane: "k1", On: true, Skip: true}, func() any { return &VoiceMsg{} }},
+		{wRecord, RecordMsg{ID: 7, Seq: 2, Data: []byte{1, 2, 3}, Last: true, Cancel: true}, func() any { return &RecordMsg{} }},
+		{wAudio, AudioMsg{Seq: 3, Rate: 24000, Data: []byte{4, 5}, End: true}, func() any { return &AudioMsg{} }},
+		{wVoiceStop, nil, nil},
+		{wVoiceStatus, VoiceStatusMsg{Kind: "heard", Text: "bonjour"}, func() any { return &VoiceStatusMsg{} }},
+	}
+	for _, m := range msgs {
+		var buf bytes.Buffer
+		if err := writeFrame(&buf, m.typ, m.msg); err != nil {
+			t.Fatal(err)
+		}
+		typ, payload, err := readFrame(&buf)
+		if err != nil || typ != m.typ {
+			t.Fatalf("type %d: read %d, %v", m.typ, typ, err)
+		}
+		if m.new == nil {
+			if len(payload) != 0 {
+				t.Fatalf("type %d: payload %q", m.typ, payload)
+			}
+			continue
+		}
+		got := m.new()
+		if err := json.Unmarshal(payload, got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(reflect.ValueOf(got).Elem().Interface(), m.msg) {
+			t.Fatalf("type %d: %+v, want %+v", m.typ, got, m.msg)
+		}
+	}
+}
+
+// recordSpeech is a voice service that says "pcm:"+text and hears heard.
+type recordSpeech struct {
+	fakeSpeech
+	heard string
+	mu2   sync.Mutex
+	got   [][]byte
+	calls chan struct{}
+}
+
+func (s *recordSpeech) Transcribe(_ context.Context, wav []byte) (string, error) {
+	s.mu2.Lock()
+	s.got = append(s.got, wav)
+	s.mu2.Unlock()
+	s.calls <- struct{}{}
+	return s.heard, nil
+}
+
+type voiceRig struct {
+	r      *Remote
+	h      *fakeHost
+	f      *chatFixture
+	svc    *recordSpeech
+	origin string
+	key    *ecdsa.PrivateKey
+	cred   []byte
+	signs  uint32
+}
+
+// newVoiceRig is a remote whose pane k1 runs Claude Code, with a phone
+// device registered; connect opens a connection of that phone.
+func newVoiceRig(t *testing.T) *voiceRig {
+	t.Helper()
+	f := newChatFixture(t)
+	h := newFakeHost()
+	h.fg = map[string]string{"k1": "claude"}
+	h.pids = map[string]int{"k1": 4242}
+	h.terms["k1"] = vt.New(20, 3, 100)
+	h.sessions = []SessionInfo{{Key: "k1", Name: "k1"}}
+	r, _ := setupTestRemote(t, h)
+	r.chatHome = f.home
+	r.voice = newVoiceRegistry(time.Now)
+	r.voiceEvery = 20 * time.Millisecond
+	svc := &recordSpeech{heard: "bonjour", calls: make(chan struct{}, 10)}
+	r.voiceSvc = svc
+	key, pub := makeTestP256Key(t)
+	g := &voiceRig{r: r, h: h, f: f, svc: svc, origin: "https://host.ts.net", key: key, cred: []byte("cred-voice")}
+	if err := r.devices.Add(Device{ID: "dev-voice", Name: "phone", CredID: g.cred, PubKey: pub, Origin: g.origin}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.closeVoice)
+	return g
+}
+
+// connect opens an authenticated connection of the phone.
+func (g *voiceRig) connect(t *testing.T) *testClient {
+	t.Helper()
+	sRw, cRw := net.Pipe()
+	client := &testClient{rw: cRw}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	t.Cleanup(func() { cRw.Close() })
+	go g.r.serveConn(ctx, sRw, g.origin, netip.MustParseAddr("192.168.1.100"))
+	typ, payload := client.readMsg(t)
+	if typ != wChallenge {
+		t.Fatalf("expected wChallenge, got %d", typ)
+	}
+	var ch ChallengeMsg
+	_ = json.Unmarshal(payload, &ch)
+	g.signs++
+	cd := makeTestClientDataJSON(t, "webauthn.get", g.origin, ch.Nonce)
+	ad := makeTestAuthData(t, g.origin, 0x01|0x04, g.signs)
+	_, sessPub := makeTestP256Key(t)
+	client.writeMsg(t, wAuth, AuthMsg{
+		Assertion:  AssertionWire{CredID: g.cred, AuthData: ad, ClientData: cd, Sig: signAssertion(t, g.key, ad, cd)},
+		SessionPub: sessPub,
+	})
+	readUntil(t, client, wAuthed, wError)
+	return client
+}
+
+// readStatus reads the next VoiceStatus, skipping nohook.
+func readStatus(t *testing.T, c *testClient) VoiceStatusMsg {
+	t.Helper()
+	for {
+		var m VoiceStatusMsg
+		if err := json.Unmarshal(readUntil(t, c, wVoiceStatus, wError), &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.Kind != "nohook" {
+			return m
+		}
+	}
+}
+
+// sendWAV sends wav in pieces of size, as recording id. The pieces are
+// written by another goroutine: the pipe is synchronous, and the daemon
+// answers the first one (VoiceStop) while the others come.
+func sendWAV(t *testing.T, c *testClient, id uint32, wav []byte, size int) {
+	t.Helper()
+	var msgs []any
+	for seq := 0; len(wav) > 0; seq++ {
+		n := min(size, len(wav))
+		msgs = append(msgs, RecordMsg{ID: id, Seq: seq, Data: wav[:n], Last: n == len(wav)})
+		wav = wav[n:]
+	}
+	sendAsync(c, msgs...)
+}
+
+// sendAsync writes Record messages from another goroutine, in order.
+func sendAsync(c *testClient, msgs ...any) {
+	go func() {
+		for _, m := range msgs {
+			if writeFrame(c.rw, wRecord, m) != nil {
+				return
+			}
+		}
+	}()
+}
+
+func (g *voiceRig) input(key string) string {
+	g.h.mu.Lock()
+	defer g.h.mu.Unlock()
+	return string(g.h.inputs[key])
+}
+
+func TestVoiceOnSaysNoHook(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	var m VoiceStatusMsg
+	json.Unmarshal(readUntil(t, c, wVoiceStatus, wError), &m)
+	if m.Kind != "nohook" {
+		t.Fatalf("status %+v, want nohook", m)
+	}
+	if !g.r.voice.active("k1") {
+		t.Fatal("voice flag not set")
+	}
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: false})
+	deadline := time.Now().Add(2 * time.Second)
+	for g.r.voice.active("k1") {
+		if time.Now().After(deadline) {
+			t.Fatal("voice flag still set after off")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestRecordAssembles(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	wav := bytes.Repeat([]byte("0123456789"), 30)
+	sendWAV(t, c, 1, wav, 100)
+	m := readStatus(t, c)
+	if m.Kind != "heard" || m.Text != "bonjour" {
+		t.Fatalf("status %+v", m)
+	}
+	g.svc.mu2.Lock()
+	got := g.svc.got
+	g.svc.mu2.Unlock()
+	if len(got) != 1 || !bytes.Equal(got[0], wav) {
+		t.Fatalf("transcribed %d recordings", len(got))
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for g.input("k1") != "bonjour\r" {
+		if time.Now().After(deadline) {
+			t.Fatalf("pane got %q", g.input("k1"))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRecordEmpty(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	g.svc.heard = "  "
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	sendWAV(t, c, 1, []byte("RIFFxxxx"), 100)
+	if m := readStatus(t, c); m.Kind != "empty" {
+		t.Fatalf("status %+v", m)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if in := g.input("k1"); in != "" {
+		t.Fatalf("pane got %q", in)
+	}
+}
+
+func TestRecordTooLong(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	sendWAV(t, c, 1, make([]byte, maxRecord+1), 256*1024)
+	if m := readStatus(t, c); m.Kind != "empty" {
+		t.Fatalf("status %+v", m)
+	}
+	select {
+	case <-g.svc.calls:
+		t.Fatal("a recording too long was transcribed")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if in := g.input("k1"); in != "" {
+		t.Fatalf("pane got %q", in)
+	}
+}
+
+func TestRecordCancel(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	sendAsync(c,
+		RecordMsg{ID: 1, Seq: 0, Data: []byte("abc")},
+		RecordMsg{ID: 1, Cancel: true},
+		RecordMsg{ID: 1, Seq: 1, Data: []byte("def"), Last: true},
+		RecordMsg{ID: 2, Seq: 0, Data: []byte("second"), Last: true})
+	readStatus(t, c)
+	g.svc.mu2.Lock()
+	defer g.svc.mu2.Unlock()
+	if len(g.svc.got) != 1 || string(g.svc.got[0]) != "second" {
+		t.Fatalf("transcribed %q", g.svc.got)
+	}
+}
+
+func TestRecordFlushes(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	c.writeMsg(t, wRecord, RecordMsg{ID: 1, Seq: 0, Data: []byte("abc")})
+	readUntil(t, c, wVoiceStop, wError)
+}
+
+// readSaid reads audio until n sentences ended, and returns their text.
+func readSaid(t *testing.T, c *testClient, n int) []string {
+	t.Helper()
+	var said []string
+	var cur []byte
+	for len(said) < n {
+		var m AudioMsg
+		if err := json.Unmarshal(readUntil(t, c, wAudio, wError), &m); err != nil {
+			t.Fatal(err)
+		}
+		cur = append(cur, m.Data...)
+		if m.End {
+			said = append(said, strings.TrimPrefix(string(cur), "pcm:"))
+			cur = nil
+		}
+	}
+	return said
+}
+
+func TestVoiceSpeaksNewMessages(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	readUntil(t, c, wVoiceStatus, wError) // nohook: the follower started
+	g.f.append("S1", assistantLine("v1", "Nouveau message."))
+	if got := readSaid(t, c, 1); got[0] != "Nouveau message." {
+		t.Fatalf("said %q", got)
+	}
+}
+
+func TestVoiceSurvivesReconnect(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	readUntil(t, c, wVoiceStatus, wError)
+	c.rw.Close()
+	// The follower notes the phone left before the message comes.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		f := g.r.follower("dev-voice")
+		if f == nil {
+			t.Fatal("follower gone")
+		}
+		f.mu.Lock()
+		away := f.out == nil
+		f.mu.Unlock()
+		if away {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("follower still attached")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	g.f.append("S1", assistantLine("v2", "Pendant que tu roulais."))
+	time.Sleep(100 * time.Millisecond)
+	if !g.r.voice.active("k1") {
+		t.Fatal("flag dropped at once")
+	}
+	c2 := g.connect(t)
+	c2.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	if got := readSaid(t, c2, 1); got[0] != "Pendant que tu roulais." {
+		t.Fatalf("said %q", got)
+	}
+}
+
+func TestVoiceSkip(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	hold := make(chan struct{})
+	defer close(hold)
+	g.svc.hold = hold
+	c := g.connect(t)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
+	readUntil(t, c, wVoiceStatus, wError)
+	g.f.append("S1", assistantLine("v3", "Longue. Suivante."))
+	waitAsked(t, &g.svc.fakeSpeech, 1)
+	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true, Skip: true})
+	if got := readSaid(t, c, 1); got[0] != "Suivante." {
+		t.Fatalf("said %q", got)
+	}
+}

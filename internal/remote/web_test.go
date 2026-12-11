@@ -163,6 +163,7 @@ func TestWebWireConstants(t *testing.T) {
 		"ScheduleList": wScheduleList, "ScheduleJobs": wScheduleJobs, "ScheduleCancel": wScheduleCancel,
 		"LimitQuery": wLimitQuery, "Limit": wLimit, "Bottom": wBottom,
 		"Reading": wReading, "Chat": wChat,
+		"Voice": wVoice, "Record": wRecord, "Audio": wAudio, "VoiceStop": wVoiceStop, "VoiceStatus": wVoiceStatus,
 	}
 	if len(js) != len(goTypes) {
 		t.Errorf("wire.js has %d types, wire.go %d", len(js), len(goTypes))

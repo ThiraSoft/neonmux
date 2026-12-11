@@ -1,8 +1,13 @@
 package remote
 
 import (
+	"context"
+	"io"
+	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/ThiraSoft/neonmux/internal/voicehook"
 )
 
 // voiceGrace is how long a device's voice flag outlives its connection: in a
@@ -130,4 +135,169 @@ func (r *Remote) VoiceAsk(pane string) bool {
 	}
 	r.voice.arm(pane)
 	return true
+}
+
+// maxRecord is the largest recording a phone may send: 60 s of 16-bit mono
+// PCM at 16 kHz, and the 44 bytes of the WAV header.
+const maxRecord = 60*16000*2 + 44
+
+// connVoiceOut is the voiceOut of a phone's connection.
+type connVoiceOut struct{ w io.Writer }
+
+func (o connVoiceOut) audio(m AudioMsg) error        { return writeFrame(o.w, wAudio, m) }
+func (o connVoiceOut) stop() error                   { return writeFrame(o.w, wVoiceStop, nil) }
+func (o connVoiceOut) status(m VoiceStatusMsg) error { return writeFrame(o.w, wVoiceStatus, m) }
+
+// follower returns the car mode follower of device, nil if none.
+func (r *Remote) follower(device string) *voiceFollower {
+	r.voiceMu.Lock()
+	defer r.voiceMu.Unlock()
+	return r.followers[device]
+}
+
+// voiceOn puts device in car mode on pane, its speech going to out. The
+// follower of a phone coming back on the same pane is kept, with what it
+// gathered meanwhile; another pane replaces it.
+func (r *Remote) voiceOn(device, pane string, out voiceOut) {
+	if r.voice == nil {
+		return
+	}
+	r.voiceMu.Lock()
+	f := r.followers[device]
+	if f != nil && f.pane != pane {
+		r.voiceMu.Unlock()
+		f.close()
+		r.voiceMu.Lock()
+		f = r.followers[device]
+	}
+	fresh := f == nil
+	every := r.voiceEvery
+	if every <= 0 {
+		every = voicePoll
+	}
+	if fresh {
+		svc := r.voiceSvc
+		if svc == nil {
+			svc = noVoice{}
+		}
+		var nf *voiceFollower
+		nf = newVoiceFollower(voiceFollowerDeps{
+			reg:    r.voice,
+			host:   r.host,
+			source: func(name string, pid int) ChatSource { return chatSources[name](r.chatHome, pid) },
+			svc:    svc,
+			onClose: func() {
+				r.voiceMu.Lock()
+				if r.followers[device] == nf {
+					delete(r.followers, device)
+				}
+				r.voiceMu.Unlock()
+			},
+		}, device, pane)
+		if r.followers == nil {
+			r.followers = map[string]*voiceFollower{}
+		}
+		r.followers[device] = nf
+		f = nf
+	}
+	r.voiceMu.Unlock()
+	r.voice.set(device, pane, true)
+	if fresh {
+		f.poll() // the transcript as it is now is history
+		go f.run(every)
+	}
+	f.attach(out)
+	if !voicehook.Installed(filepath.Join(r.chatHome, "settings.json")) {
+		_ = out.status(VoiceStatusMsg{Kind: "nohook"})
+	}
+	if r.voiceSvc == nil {
+		_ = out.status(VoiceStatusMsg{Kind: "down"})
+	}
+}
+
+// voiceOff ends device's car mode on pane.
+func (r *Remote) voiceOff(device, pane string) {
+	if f := r.follower(device); f != nil && f.pane == pane {
+		f.close()
+	}
+	if r.voice != nil {
+		r.voice.set(device, pane, false)
+	}
+}
+
+// voiceLost notes that device's connection out is gone: its follower keeps
+// gathering for voiceGrace. A follower already given to a newer connection
+// of the device stays with it.
+func (r *Remote) voiceLost(device string, out voiceOut) {
+	f := r.follower(device)
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	mine := f.out == out
+	f.mu.Unlock()
+	if !mine {
+		return
+	}
+	f.detach()
+	if r.voice != nil {
+		r.voice.lost(device)
+	}
+}
+
+// voiceBack notes that device is connected again.
+func (r *Remote) voiceBack(device string) {
+	if r.voice != nil {
+		r.voice.back(device)
+	}
+}
+
+// closeVoice ends every car mode (remote control turned off).
+func (r *Remote) closeVoice() {
+	r.voiceMu.Lock()
+	list := make([]*voiceFollower, 0, len(r.followers))
+	for _, f := range r.followers {
+		list = append(list, f)
+	}
+	r.voiceMu.Unlock()
+	for _, f := range list {
+		f.close()
+	}
+}
+
+// noVoice is the voice service when none is configured.
+type noVoice struct{}
+
+func (noVoice) Speak(context.Context, string, func([]byte, int) error) (int, error) {
+	return 0, errVoiceDown
+}
+func (noVoice) Transcribe(context.Context, []byte) (string, error) { return "", errVoiceDown }
+
+// transcribeTimeout bounds the transcription of one recording.
+const transcribeTimeout = 60 * time.Second
+
+// recording is a recording being received from the phone.
+type recording struct {
+	id      uint32
+	next    int // the Seq expected next
+	data    []byte
+	refused bool // too long or out of order: answered "empty" at the end
+}
+
+// recordResult is the transcription of a recording, for pane.
+type recordResult struct {
+	pane, text string
+	err        error
+}
+
+// syncWriter lets several goroutines write whole frames to one stream.
+type syncWriter struct {
+	io.ReadWriteCloser
+	mu sync.Mutex
+}
+
+func (w *syncWriter) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ReadWriteCloser.Write(b)
 }

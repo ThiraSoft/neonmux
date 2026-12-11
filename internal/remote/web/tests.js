@@ -63,6 +63,11 @@ export async function run(log) {
     [T.SetTheme]: { name: 'synthwave' },
     [T.NewTerm]: null,
     [T.NewTermDone]: { key: '0123456789abcdef' },
+    [T.Voice]: { pane: 'k1', on: true, skip: true },
+    [T.Record]: { id: 3, seq: 0, data: b64u(range(0, 8)), last: true },
+    [T.Audio]: { seq: 1, rate: 24000, data: b64u(range(0, 4)), end: false },
+    [T.VoiceStop]: null,
+    [T.VoiceStatus]: { kind: 'heard', text: 'bonjour' },
   };
   for (const [type, msg] of Object.entries(samples)) {
     const f = encodeFrame(+type, msg);

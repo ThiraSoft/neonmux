@@ -45,6 +45,11 @@ const (
 	wBottom         uint8 = 33
 	wReading        uint8 = 34 // phone -> daemon: start or stop following a pane's chat
 	wChat           uint8 = 35 // daemon -> phone: the chat of the followed pane
+	wVoice          uint8 = 36 // phone -> daemon: car mode on or off for a pane, or skip a sentence
+	wRecord         uint8 = 37 // phone -> daemon: a piece of a recording (WAV), or its cancel
+	wAudio          uint8 = 38 // daemon -> phone: speech to play
+	wVoiceStop      uint8 = 39 // daemon -> phone: stop playing, drop what is queued
+	wVoiceStatus    uint8 = 40 // daemon -> phone: the line under the microphone
 )
 
 // wireProto is the protocol version sent in Challenge and version.json.
@@ -188,6 +193,24 @@ type ChatMsg struct {
 	Pane    string      `json:"pane"`
 	Entries []ChatEntry `json:"entries"`
 	Error   string      `json:"error,omitempty"`
+}
+
+// VoiceMsg turns the car mode of the phone on (or moves it to Pane) or off;
+// Skip passes the sentence being said.
+type VoiceMsg struct {
+	Pane string `json:"pane"`
+	On   bool   `json:"on"`
+	Skip bool   `json:"skip,omitempty"`
+}
+
+// RecordMsg is piece Seq (from 0) of recording ID, a WAV file; Last ends it
+// and Cancel drops it.
+type RecordMsg struct {
+	ID     uint32   `json:"id"`
+	Seq    int      `json:"seq"`
+	Data   b64Bytes `json:"data,omitempty"`
+	Last   bool     `json:"last,omitempty"`
+	Cancel bool     `json:"cancel,omitempty"`
 }
 
 // AudioMsg is a piece of speech for the phone in car mode: 16-bit mono PCM

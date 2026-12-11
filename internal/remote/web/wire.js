@@ -13,6 +13,7 @@ export const T = Object.freeze({
   PushSub: 24, Image: 25, Schedule: 26, ScheduleDone: 27,
   ScheduleList: 28, ScheduleJobs: 29, ScheduleCancel: 30,
   LimitQuery: 31, Limit: 32, Bottom: 33, Reading: 34, Chat: 35,
+  Voice: 36, Record: 37, Audio: 38, VoiceStop: 39, VoiceStatus: 40,
 });
 
 const enc = new TextEncoder();
