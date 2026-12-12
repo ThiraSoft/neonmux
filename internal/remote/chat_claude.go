@@ -37,6 +37,8 @@ type claudeLine struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
 	Message struct {
+		// Model is "<synthetic>" for a message Claude Code writes itself.
+		Model string `json:"model"`
 		// Content is a string (a user message) or an array of blocks.
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -310,6 +312,9 @@ func (c *claudeChat) parseLine(line []byte) bool {
 		case "text":
 			if l.Type == "user" && isClaudeCommand(b.Text) {
 				continue // a slash command, not something the user typed
+			}
+			if l.Message.Model == "<synthetic>" && strings.TrimSpace(b.Text) == "No response requested." {
+				continue // written by Claude Code on taking up a cut turn
 			}
 			c.add(ChatEntry{ID: blockID(l.UUID, blockIdx), Role: l.Type, Text: clipChatText(b.Text)})
 			blockIdx++

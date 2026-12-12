@@ -567,3 +567,23 @@ func TestClaudeChatNamedTranscript(t *testing.T) {
 		t.Error("HasChat(agentkit) is false")
 	}
 }
+
+// Claude Code writes "No response requested." as a synthetic reply when it
+// takes up a turn that was cut: it stays out. Its other synthetic messages
+// (a limit reached) show.
+func TestClaudeChatSkipsNoResponse(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(
+		`{"type":"assistant","uuid":"a1","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"No response requested."}]}}`+"\n"+
+			`{"type":"assistant","uuid":"a2","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your 5-hour limit"}]}}`+"\n"+
+			`{"type":"assistant","uuid":"a3","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"No response requested."}]}}`+"\n"))
+	want := []ChatEntry{
+		{ID: "a2", Role: "assistant", Text: "You've hit your 5-hour limit"},
+		{ID: "a3", Role: "assistant", Text: "No response requested."},
+	}
+	list, _ := entriesOf(t, newClaudeChat(f.home, 4242))
+	if !slices.Equal(list, want) {
+		t.Fatalf("entries %+v, want %+v", list, want)
+	}
+}
