@@ -47,7 +47,6 @@ const S = {
   veiled: false,     // the terminal is hidden until the next authentication
   reading: null,     // the terminal whose conversation the reading view shows
   sendNowId: null,   // the queued message whose Send now is shown
-  readPanes: new Set(), // the terminals left in the reading view: back on one, it opens again
   car: null,         // the terminal the car mode follows (in the reading view)
   audio: null,       // the AudioContext of the car mode, made in a tap
   player: null,
@@ -364,7 +363,7 @@ function scaleText(step) {
 function startReading() {
   if (!S.key || !S.conn || S.veiled) return;
   S.reading = S.key;
-  S.readPanes.add(S.key);
+  setReadWanted(S.key, true);
   $('t-chat').replaceChildren();
   $('t-chat').hidden = false;
   $('band').classList.add('reading');
@@ -379,7 +378,7 @@ function startReading() {
 // reopenReading opens the reading view again on a terminal left in it, once
 // the list says its agent is still there.
 function reopenReading() {
-  if (!S.reading && S.key && S.readPanes.has(S.key) && chatAvailable(S.sessions, S.key)) startReading();
+  if (!S.reading && S.key && readWanted(S.key) && chatAvailable(S.sessions, S.key)) startReading();
 }
 
 // stopReading goes back to the terminal; tell says whether the daemon still
@@ -410,17 +409,25 @@ function reopenCar() {
   if (!S.car && S.key && S.conn && !S.veiled && carWanted(S.key) && chatAvailable(S.sessions, S.key)) carStart();
 }
 
-function carWanted(key) {
-  try { return JSON.parse(localStorage.getItem('nmx_car') || '[]').includes(key); } catch { return false; }
+// The terminals left in car mode, and those left in the reading view, are
+// kept on the phone: they come back with the terminal, after the app was
+// killed too.
+function wanted(name, key) {
+  try { return JSON.parse(localStorage.getItem(name) || '[]').includes(key); } catch { return false; }
 }
 
-function setCarWanted(key, on) {
+function setWanted(name, key, on) {
   try {
-    const list = JSON.parse(localStorage.getItem('nmx_car') || '[]').filter(k => k !== key);
+    const list = JSON.parse(localStorage.getItem(name) || '[]').filter(k => k !== key);
     if (on) list.push(key);
-    localStorage.setItem('nmx_car', JSON.stringify(list.slice(-20)));
+    localStorage.setItem(name, JSON.stringify(list.slice(-20)));
   } catch { /* private mode: not kept */ }
 }
+
+function carWanted(key) { return wanted('nmx_car', key); }
+function setCarWanted(key, on) { setWanted('nmx_car', key, on); }
+function readWanted(key) { return wanted('nmx_read', key); }
+function setReadWanted(key, on) { setWanted('nmx_read', key, on); }
 
 // carStatus writes the line under the microphone; partial marks words still
 // being heard, shown dimmed until the final text replaces them.
@@ -1248,7 +1255,7 @@ function onMessage({ type, msg }) {
     case T.Sessions:
       S.sessions = msg && Array.isArray(msg.list) ? msg.list.filter(s => s && typeof s.key === 'string') : [];
       if (S.reading && !chatAvailable(S.sessions, S.reading)) {
-        S.readPanes.delete(S.reading);
+        setReadWanted(S.reading, false);
         stopReading();
       }
       if (S.car && !chatAvailable(S.sessions, S.car)) carStop();
@@ -1899,7 +1906,7 @@ function wireUI() {
   $('t-bigger').addEventListener('click', () => scaleText(1));
   $('t-read').addEventListener('click', () => {
     if (!S.reading) { startReading(); return; }
-    S.readPanes.delete(S.reading);
+    setReadWanted(S.reading, false);
     stopReading();
   });
   // The band's gestures would cancel the view's touches: it scrolls natively,
