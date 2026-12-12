@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ThiraSoft/neonmux/internal/theme"
@@ -208,4 +209,31 @@ func TestGridFromOldLayout(t *testing.T) {
 	if want := tile("tiles", 3, area300, 0.6, 0.4); !reflect.DeepEqual(got, want) {
 		t.Fatalf("grid %v, before %v", got, want)
 	}
+}
+
+func TestPendingTilesKeepOrder(t *testing.T) {
+	// Panes added in another layout come back to the tiles in their order.
+	a, ps := gridApp(1)
+	a.layout = "columns"
+	a.setFocus(0)
+	a.addPane(&fakePane{})
+	a.addPane(&fakePane{})
+	a.focus = slices.Index(a.panes, ps[0])
+	a.noteFocus()
+	a.layout = "tiles"
+	a.relayout()
+	wantCells(t, cellsOf(a), pts(1, 1, 2, 1, 3, 1)...)
+}
+
+func TestFloatRoundTripComesBack(t *testing.T) {
+	// A tile floated and put back returns next to where it was, not at
+	// the far right.
+	a, ps := gridApp(3) // {1,1} {2,1} {2,2}
+	a.setFocus(2)
+	a.do("swap.right") // pane 3 to column 3: {1,1} {2,1} {3,2}
+	a.setFocus(1)
+	ps[1].Base().geom = floatGeom{X: 0.1, Y: 0.1, W: 0.5, H: 0.5}
+	a.do("pane.float")
+	a.do("pane.float")
+	wantCells(t, cellsOf(a), pts(1, 1, 2, 1, 3, 2)...)
 }

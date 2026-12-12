@@ -547,6 +547,13 @@ func (a *App) makeFloating(p Pane) bool {
 	if a.zoomed && p == a.activeTile() {
 		a.zoomed = false
 	}
+	// The last active tile stays a tile: back from floating, p comes
+	// back next to its neighbor.
+	if (a.lastTile == p || a.focused() == p) && b.cell.X > 0 {
+		if q := a.gridNeighbor(p); q != nil {
+			a.lastTile = q
+		}
+	}
 	b.floating = true
 	b.cell = image.Point{}
 	a.raise(p)

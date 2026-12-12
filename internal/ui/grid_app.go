@@ -48,8 +48,11 @@ func (a *App) normalizeGrid(tiles []Pane) {
 					break
 				}
 			}
+			// Each one goes right of the one placed before it: they
+			// keep their order.
 			for _, i := range pending {
 				cells, a.grid = placeNew(cells, a.grid, i, anchor)
+				anchor = i
 			}
 		}
 	}
@@ -59,6 +62,26 @@ func (a *App) normalizeGrid(tiles []Pane) {
 	for i, p := range tiles {
 		p.Base().cell = cells[i]
 	}
+}
+
+// gridNeighbor returns the tile closest to p's cell, the one on its left
+// first: a tile that floats or leaves comes back next to it.
+func (a *App) gridNeighbor(p Pane) Pane {
+	c := p.Base().cell
+	var best Pane
+	bestD := 0
+	for _, q := range a.panes {
+		qc := q.Base().cell
+		if q == p || !isTile(q) || qc.X < 1 {
+			continue
+		}
+		dx, dy := qc.X-c.X, qc.Y-c.Y
+		d := 2*(absInt(dx)+absInt(dy)) + boolInt(dx >= 0)
+		if best == nil || d < bestD {
+			best, bestD = q, d
+		}
+	}
+	return best
 }
 
 // gridTiles lists the tiles and their cells, made consistent first.
