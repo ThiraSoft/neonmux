@@ -161,10 +161,11 @@ func TestRemoteNewTermWindowSilent(t *testing.T) {
 	s, sock := inProcess(t, phoneShell(t), func(s *Server) { s.newTermWait = 200 * time.Millisecond })
 	h := &remoteHost{s: s}
 	w := dialWindow(t, sock, protoVersion)
+	// Its protocol too: NewTerm asks only a window that said it knows how.
 	waitFor(t, "the window", 3*time.Second, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.gui != nil
+		return s.gui != nil && s.gui.proto.Load() >= 3
 	})
 	key, err := h.NewTerm(100, 30)
 	if err != nil {
@@ -233,7 +234,7 @@ func TestRemoteNewTermDuringRestart(t *testing.T) {
 		waitFor(t, "the window", 3*time.Second, func() bool {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			return s.gui != nil
+			return s.gui != nil && s.gui.proto.Load() >= 3
 		})
 		done := make(chan error, 1)
 		go func() {
