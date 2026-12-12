@@ -49,12 +49,13 @@ type claudeLine struct {
 	Content   json.RawMessage `json:"content"` // top-level, of a queue-operation line
 }
 
-// claudeBlock is one block of a message's content: the text shown, or the
-// name of the tool the agent called.
+// claudeBlock is one block of a message's content: the text shown, the name
+// of the tool the agent called, or the text of a thinking block.
 type claudeBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-	Name string `json:"name"`
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	Name     string `json:"name"`
+	Thinking string `json:"thinking"`
 }
 
 // claudeChat tails the transcript of one Claude Code process. One reader per
@@ -302,11 +303,22 @@ func (c *claudeChat) parseLine(line []byte) bool {
 			}
 			c.add(ChatEntry{ID: blockID(l.UUID, blockIdx), Role: l.Type, Text: clipChatText(b.Text)})
 			blockIdx++
+		case "thinking":
+			// Claude Code writes the thinking it did empty, its signature
+			// only. A thinking with text is a reply written in place of a
+			// text block (the terminal shows it as one): it shows, and the
+			// car mode reads it, as the assistant's.
+			t := strings.TrimSpace(b.Thinking)
+			if l.Type != "assistant" || t == "" {
+				continue
+			}
+			c.add(ChatEntry{ID: blockID(l.UUID, blockIdx), Role: "assistant", Text: clipChatText(t)})
+			blockIdx++
 		case "tool_use":
 			c.add(ChatEntry{ID: blockID(l.UUID, blockIdx), Role: "tool", Text: b.Name})
 			blockIdx++
 		default:
-			// thinking, tool_result and anything else stay out.
+			// tool_result and anything else stay out.
 		}
 	}
 	// Not the length: at chatMax, an entry in pushes one out.

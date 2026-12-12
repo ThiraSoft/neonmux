@@ -510,3 +510,25 @@ func TestClaudeChatFullStillChanges(t *testing.T) {
 		t.Fatalf("changed %v, %d entries, last %+v", changed, len(list), list[len(list)-1])
 	}
 }
+
+// Claude Code sometimes writes a reply only as a thinking block that holds
+// it, the thinking it really did being written empty (its signature only):
+// a thinking with text shows as the assistant's, an empty one does not.
+func TestClaudeChatThinkingReply(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(
+		"{\"type\":\"assistant\",\"uuid\":\"a1\",\"isSidechain\":false,\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"c2ln\"}]}}\n"+
+			"{\"type\":\"assistant\",\"uuid\":\"a2\",\"isSidechain\":false,\"message\":{\"id\":\"m2\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\" \\n\",\"signature\":\"c2ln\"}]}}\n"+
+			"{\"type\":\"assistant\",\"uuid\":\"a3\",\"isSidechain\":false,\"message\":{\"id\":\"m3\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Le CPU vient du modèle. \",\"signature\":\"c2ln\"}]}}\n"+
+			"{\"type\":\"assistant\",\"uuid\":\"a4\",\"isSidechain\":false,\"message\":{\"id\":\"m3\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{}}]}}\n"))
+
+	want := []ChatEntry{
+		{ID: "a3", Role: "assistant", Text: "Le CPU vient du modèle."},
+		{ID: "a4", Role: "tool", Text: "Bash"},
+	}
+	list, _ := entriesOf(t, newClaudeChat(f.home, 4242))
+	if !slices.Equal(list, want) {
+		t.Fatalf("entries %+v, want %+v", list, want)
+	}
+}
