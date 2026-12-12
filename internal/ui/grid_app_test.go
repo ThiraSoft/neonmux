@@ -237,3 +237,14 @@ func TestFloatRoundTripComesBack(t *testing.T) {
 	a.do("pane.float")
 	wantCells(t, cellsOf(a), pts(1, 1, 2, 1, 3, 2)...)
 }
+
+func TestSavedCellBounded(t *testing.T) {
+	// A hand-edited cell far out of range is dropped: the tile is placed
+	// as a new pane instead of a huge grid being allocated.
+	if c := (paneState{Cell: []int{1000000000, 1}}).cell(); c != (image.Point{}) {
+		t.Fatalf("cell = %v", c)
+	}
+	if c := (paneState{Cell: []int{2, maxTotalPanes}}).cell(); c != image.Pt(2, maxTotalPanes) {
+		t.Fatalf("cell in range = %v", c)
+	}
+}

@@ -39,9 +39,11 @@ type paneState struct {
 	Cell []int `json:"cell,omitempty"`
 }
 
-// cell reads the saved cell, {0,0} when missing or malformed.
+// cell reads the saved cell, {0,0} when missing, malformed or beyond what
+// the panes could fill (a hand-edited file would allocate a huge grid).
 func (ps paneState) cell() image.Point {
-	if len(ps.Cell) != 2 || ps.Cell[0] < 1 || ps.Cell[1] < 1 {
+	if len(ps.Cell) != 2 || ps.Cell[0] < 1 || ps.Cell[1] < 1 ||
+		ps.Cell[0] > maxTotalPanes || ps.Cell[1] > maxTotalPanes {
 		return image.Point{}
 	}
 	return image.Pt(ps.Cell[0], ps.Cell[1])
