@@ -174,6 +174,9 @@ func cellPts(xy ...int) []image.Point {
 // shares, and renumbers the cells.
 func compactGrid(cells []image.Point, g gridShares) ([]image.Point, gridShares) {
 	cols, rows := gridSize(cells)
+	// Shares longer than the grid: the last columns or lines lost their
+	// panes, and their shares go with them.
+	cols, rows = max(cols, len(g.Cols)), max(rows, len(g.Rows))
 	usedC, usedR := make([]bool, cols+1), make([]bool, rows+1)
 	for _, p := range cells {
 		if p.X > 0 && p.Y > 0 {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"slices"
 
 	"github.com/ThiraSoft/neonmux/internal/gfx"
@@ -19,6 +20,7 @@ const maxWorkspaces = 9
 type wsState struct {
 	layout        string
 	ratio, ratio2 float64
+	grid          gridShares
 	zoomed        bool
 	focus         Pane
 	lastTile      Pane
@@ -54,7 +56,7 @@ func (a *App) switchWorkspace(n int) {
 	a.sendBack()
 	a.leaveGame(nil)
 	a.blur()
-	a.wss[cur] = wsState{a.layout, a.ratio, a.ratio2, a.zoomed, a.focused(), a.lastTile, a.lastFloat}
+	a.wss[cur] = wsState{a.layout, a.ratio, a.ratio2, a.grid, a.zoomed, a.focused(), a.lastTile, a.lastFloat}
 	shown := slices.Clone(a.panes[:a.visibleCount()])
 	a.focus = -1
 	for _, p := range shown {
@@ -71,7 +73,7 @@ func (a *App) switchWorkspace(n int) {
 	st := a.wss[n]
 	a.wss[n] = wsState{}
 	a.ws = n
-	a.layout, a.ratio, a.ratio2, a.zoomed = st.layout, st.ratio, st.ratio2, st.zoomed
+	a.layout, a.ratio, a.ratio2, a.grid, a.zoomed = st.layout, st.ratio, st.ratio2, st.grid, st.zoomed
 	if a.layout == "" {
 		a.layout = "tiles"
 	}
@@ -121,6 +123,7 @@ func (a *App) moveToWorkspace(n int) {
 	}
 	i := slices.Index(a.panes, p)
 	a.blur()
+	p.Base().cell = image.Point{} // it arrives there as a new pane
 	a.putAway(p, n)
 	a.refocus(i, float)
 	a.toast("\""+gfx.Truncate(displayName(p), 16)+"\" → workspace "+itoa(n), a.theme.Accent2)

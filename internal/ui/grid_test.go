@@ -188,3 +188,12 @@ func TestGridFromRatios(t *testing.T) {
 		t.Fatalf("3x1: %v", g)
 	}
 }
+
+func TestCompactGridLastColumnGone(t *testing.T) {
+	// A pane of the last column closed: its share goes, the others stay.
+	cells, g := compactGrid(pts(1, 1, 2, 1), gridShares{Cols: []float64{0.2, 0.3, 0.5}, Rows: []float64{1}})
+	wantCells(t, cells, pts(1, 1, 2, 1)...)
+	if !reflect.DeepEqual(g.Cols, []float64{0.2, 0.3}) {
+		t.Fatalf("cols = %v", g.Cols)
+	}
+}

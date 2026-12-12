@@ -81,6 +81,7 @@ type App struct {
 	layout  string
 	ratio   float64
 	ratio2  float64
+	grid    gridShares // shares of the grid's columns and lines (tiles layout)
 	zoomed  bool
 	closing []Pane
 	nextID  int
@@ -486,7 +487,9 @@ func (a *App) addPane(p Pane) {
 	if old := a.activeTile(); isTile(p) && a.countPanes(false) >= a.cfg.MaxPanes && old != nil {
 		i := slices.Index(a.panes, old)
 		p.Base().target = old.Base().target
+		cell := old.Base().cell
 		a.stow(old)
+		p.Base().cell = cell // it takes the place of the tile it replaces
 		a.panes = slices.Insert(a.panes, i, p)
 		a.focus = i
 		a.toast("tiles full: \""+gfx.Truncate(displayName(old), 16)+"\" goes to the garage", a.theme.Accent2)
@@ -582,6 +585,15 @@ func (a *App) metrics() (gap, header, status, pad int) {
 func (a *App) relayout() {
 	a.needRedraw = true
 	a.layoutDirty = true
+	var tiles []Pane
+	for _, p := range a.panes {
+		if isTile(p) {
+			tiles = append(tiles, p)
+		}
+	}
+	if a.layout == "tiles" {
+		a.normalizeGrid(tiles)
+	}
 	if a.uiFont == nil || a.w == 0 {
 		return
 	}
@@ -596,13 +608,16 @@ func (a *App) relayout() {
 	if a.zoomed {
 		lay = "monocle"
 	}
-	var tiles []Pane
-	for _, p := range a.panes {
-		if isTile(p) {
-			tiles = append(tiles, p)
+	var rects []image.Rectangle
+	if lay == "tiles" {
+		cells := make([]image.Point, len(tiles))
+		for i, p := range tiles {
+			cells[i] = p.Base().cell
 		}
+		rects = gridRects(cells, a.grid, area)
+	} else {
+		rects = tile(lay, len(tiles), area, a.ratio, a.ratio2)
 	}
-	rects := tile(lay, len(tiles), area, a.ratio, a.ratio2)
 	// A separate context: a.ctx belongs to the current frame, which Update
 	// holds by pointer. Rewriting it here would drop its DT to a few µs.
 	lctx := a.newCtx(time.Now(), 0)
@@ -1149,6 +1164,11 @@ func (a *App) resizeChar(r rune) {
 		return
 	}
 	step := 0.04
+	if a.layout == "tiles" && r != 'q' {
+		a.gridResizeChar(r, step)
+		a.relayout()
+		return
+	}
 	switch r {
 	case 'h':
 		a.ratio = max(0.15, a.ratio-step)

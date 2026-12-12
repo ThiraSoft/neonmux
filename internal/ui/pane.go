@@ -93,6 +93,7 @@ type paneBase struct {
 	z         int       // stacking order of floating panes
 	parked    bool      // in the garage: runs without being shown (garage.go)
 	away      int       // workspace of a parked pane put away with it, 0 in the garage (workspace.go)
+	cell      image.Point // cell of the tile in the grid (grid.go), {0,0} if none
 	texts     paneTexts // header and bar texts, kept from one frame to the next
 }
 

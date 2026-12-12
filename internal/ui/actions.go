@@ -226,6 +226,10 @@ func (a *App) do(action string) {
 			a.snapFloat(p, dir)
 			return
 		}
+		if a.layout == "tiles" {
+			a.moveTile(dir)
+			return
+		}
 		if i := a.neighborIn(dir, isTile); i >= 0 {
 			a.panes[a.focus], a.panes[i] = a.panes[i], a.panes[a.focus]
 			a.focus = i

@@ -1,0 +1,146 @@
+package ui
+
+import (
+	"image"
+	"testing"
+)
+
+// cellsOf lists the cells of the tiles, in pane order.
+func cellsOf(a *App) []image.Point {
+	var out []image.Point
+	for _, p := range a.panes {
+		if isTile(p) {
+			out = append(out, p.Base().cell)
+		}
+	}
+	return out
+}
+
+func gridApp(n int) (*App, []Pane) {
+	a, ps := testApp(make([]bool, n)...)
+	a.layout = "tiles"
+	a.ratio, a.ratio2 = 0.5, 0.5
+	a.relayout()
+	return a, ps
+}
+
+func TestNewPaneNewColumn(t *testing.T) {
+	a, ps := gridApp(2)
+	a.setFocus(0)
+	a.addPane(&fakePane{})
+	wantCells(t, cellsOf(a), pts(1, 1, 3, 1, 2, 1)...)
+	if a.focused() == ps[0] || a.focused() == ps[1] {
+		t.Fatal("the new pane should have the focus")
+	}
+	for i, r := range gridRects(cellsOf(a), a.grid, area300) {
+		if r.Min.Y != 0 || r.Max.Y != 300 {
+			t.Fatalf("rect %d = %v, want the full height", i, r)
+		}
+	}
+}
+
+func TestSwapMovesInTiles(t *testing.T) {
+	a, ps := gridApp(3)
+	a.setFocus(2)
+	a.do("swap.left")
+	wantCells(t, cellsOf(a), pts(1, 1, 2, 1, 1, 2)...)
+	if a.focused() != ps[2] {
+		t.Fatal("the focus should stay on the moved pane")
+	}
+	b, qs := gridApp(3)
+	b.layout = "columns"
+	for i, r := range tile("columns", 3, area300, 0.5, 0.5) {
+		qs[i].Base().target = r
+	}
+	b.setFocus(2)
+	b.do("swap.left")
+	if b.panes[1] != qs[2] || b.panes[2] != qs[1] {
+		t.Fatalf("columns: panes not swapped: %v", ids(b.panes))
+	}
+}
+
+func TestGarageLeavesCell(t *testing.T) {
+	a, ps := gridApp(3)
+	a.park(ps[1])
+	a.relayout()
+	// {1,1} and {2,2} remain: no column or line is empty, each pane
+	// grows to a full column.
+	wantCells(t, cellsOf(a), pts(1, 1, 2, 2)...)
+	if ps[1].Base().cell != (image.Point{}) {
+		t.Fatalf("a parked pane keeps no cell: %v", ps[1].Base().cell)
+	}
+	// Floating then back to a tile: a new pane right of the active tile.
+	a, ps = gridApp(3)
+	ps[0].Base().geom = floatGeom{X: 0.1, Y: 0.1, W: 0.5, H: 0.5}
+	a.setFocus(0)
+	a.do("pane.float")
+	if ps[0].Base().cell != (image.Point{}) {
+		t.Fatal("a floating pane keeps no cell")
+	}
+	wantCells(t, cellsOf(a), pts(1, 1, 1, 2)...)
+	a.setFocus(1) // the tile in {1,1}
+	a.setFocus(0)
+	a.do("pane.float")
+	wantCells(t, cellsOf(a), pts(2, 1, 1, 1, 1, 2)...)
+}
+
+func TestWorkspaceKeepsCells(t *testing.T) {
+	a, _ := gridApp(3)
+	a.setFocus(1)
+	a.do("swap.left") // pane 2 joins column 1 at line 1: {1,2} {1,1} {2,2}
+	before := cellsOf(a)
+	wantCells(t, before, pts(1, 2, 1, 1, 2, 2)...)
+	a.do("ws.2")
+	a.do("ws.1")
+	wantCells(t, cellsOf(a), before...)
+	a.setFocus(0)
+	a.do("ws.move.3")
+	a.do("ws.3")
+	wantCells(t, cellsOf(a), pts(1, 1)...)
+}
+
+func TestDuplicateCellReplaced(t *testing.T) {
+	a, ps := gridApp(2)
+	ps[0].Base().cell, ps[1].Base().cell = image.Pt(1, 1), image.Pt(1, 1)
+	a.relayout()
+	c := cellsOf(a)
+	if c[0] == c[1] {
+		t.Fatalf("same cell: %v", c)
+	}
+	r := gridRects(c, a.grid, area300)
+	if r[0].Overlaps(r[1]) {
+		t.Fatalf("overlap: %v", r)
+	}
+}
+
+func TestResizeGrid(t *testing.T) {
+	a, _ := gridApp(2)
+	a.setFocus(0)
+	a.mode = "resize"
+	a.resizeChar('l')
+	if !near(a.grid.Cols, []float64{0.54, 0.46}) {
+		t.Fatalf("cols = %v", a.grid.Cols)
+	}
+	a.resizeChar('=')
+	if !near(a.grid.Cols, []float64{0.5, 0.5}) {
+		t.Fatalf("cols after = : %v", a.grid.Cols)
+	}
+	b, _ := gridApp(3) // {1,1} {2,1} {2,2}
+	b.setFocus(1)
+	b.resizeChar('j')
+	if !near(b.grid.Rows, []float64{0.54, 0.46}) {
+		t.Fatalf("rows = %v", b.grid.Rows)
+	}
+}
+
+func TestFullTilesNewPaneTakesCell(t *testing.T) {
+	a, ps := gridApp(2)
+	a.cfg.MaxPanes = 2
+	a.setFocus(0)
+	n := &fakePane{}
+	a.addPane(n)
+	if !isParked(ps[0]) || n.cell != image.Pt(1, 1) {
+		t.Fatalf("the new pane should take the cell of the parked one: %v", n.cell)
+	}
+	wantCells(t, cellsOf(a), pts(1, 1, 2, 1)...)
+}

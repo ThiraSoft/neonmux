@@ -548,6 +548,7 @@ func (a *App) makeFloating(p Pane) bool {
 		a.zoomed = false
 	}
 	b.floating = true
+	b.cell = image.Point{}
 	a.raise(p)
 	return true
 }

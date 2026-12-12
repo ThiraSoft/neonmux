@@ -107,6 +107,7 @@ func (a *App) stow(p Pane) {
 	}
 	a.hide(p)
 	b.parked, b.floating, b.hidden = true, false, true
+	b.cell = image.Point{}
 	a.movePane(p, len(a.panes))
 }
 
