@@ -46,6 +46,7 @@ const S = {
   attempt: 0,        // bumps on every connect, so stale attempts give up
   veiled: false,     // the terminal is hidden until the next authentication
   reading: null,     // the terminal whose conversation the reading view shows
+  sendNowId: null,   // the queued message whose Send now is shown
   readPanes: new Set(), // the terminals left in the reading view: back on one, it opens again
   car: null,         // the terminal the car mode follows (in the reading view)
   audio: null,       // the AudioContext of the car mode, made in a tap
@@ -725,12 +726,40 @@ async function showChat(msg) {
       div.append(md.toDOM(md.mdTree(b.text)));
       for (const el of div.querySelectorAll('pre, blockquote, table')) copyable(el);
     }
+    if (b.queued) queuedMessage(div, b.id);
     blocks.push(div);
   }
+  if (S.sendNowId && !list.some(b => b.queued && b.id === S.sendNowId)) S.sendNowId = null;
   c.replaceChildren(...blocks);
   if (follow) c.scrollTop = c.scrollHeight;
   else c.scrollTop = top;
   bottomButton();
+}
+
+// queuedMessage dims a message still in the agent's queue: a tap on it shows
+// Send now, which presses the agent's send-now key (ctrl+enter in Claude
+// Code). It stays dimmed until the transcript says it was delivered.
+function queuedMessage(div, id) {
+  div.classList.add('queued');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'send-now';
+  btn.textContent = 'Send now';
+  btn.hidden = S.sendNowId !== id;
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    if (!S.key || S.key !== S.reading) return;
+    send(T.Keys, { names: ['ctrl+enter'] });
+    S.sendNowId = null;
+    btn.hidden = true;
+    div.classList.add('sending');
+  });
+  div.append(btn);
+  div.addEventListener('click', e => {
+    if (e.target.closest('a, button') || div.classList.contains('sending')) return;
+    S.sendNowId = btn.hidden ? id : null;
+    btn.hidden = !btn.hidden;
+  });
 }
 
 // ---- what a waiting agent asks for: a banner for the other terminals, quick

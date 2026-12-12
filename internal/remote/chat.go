@@ -5,6 +5,8 @@ type ChatEntry struct {
 	ID   string `json:"id"`   // the transcript line's uuid
 	Role string `json:"role"` // "user", "assistant" or "tool"
 	Text string `json:"text"` // markdown for user and assistant, the tool name for tool
+	// Queued: a user message waiting in the agent's queue, not delivered yet.
+	Queued bool `json:"queued,omitempty"`
 }
 
 // ChatSource follows one agent session and returns its last entries.

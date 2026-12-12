@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -68,8 +69,19 @@ type claudeChat struct {
 
 	list []ChatEntry // the last chatMax entries, oldest first
 
-	// pending holds the texts shown from an enqueue and not delivered yet.
-	pending map[string]bool
+	// queue mirrors Claude's queue of messages, oldest first: a dequeue
+	// names nothing and takes the head.
+	queue []queuedItem
+	// delivered holds the texts that left the queue and whose delivery (an
+	// attachment or a user line) is still to come: it was shown already.
+	delivered map[string]int
+}
+
+// queuedItem is one message in Claude's queue. id is the entry showing it, ""
+// for a task notification, which does not show.
+type queuedItem struct {
+	text string
+	id   string
 }
 
 // newClaudeChat returns the reader of the Claude Code process pid, whose
@@ -124,7 +136,8 @@ func (c *claudeChat) currentSession() (string, error) {
 func (c *claudeChat) start(id string) {
 	c.sessionID = id
 	c.list = nil
-	c.pending = nil
+	c.queue = nil
+	c.delivered = nil
 	c.offset = 0
 	c.bytesRead = 0
 	c.path = ""
@@ -236,25 +249,7 @@ func (c *claudeChat) parseLine(line []byte) bool {
 		return false // a task notification delivered between two turns
 	}
 	if l.Type == "queue-operation" {
-		// A message queued while Claude works is recorded as an enqueue of
-		// its text: it shows at once, and the delivery (a queued_command
-		// attachment) does not show it again.
-		if l.Operation != "enqueue" {
-			return false
-		}
-		var text string
-		if err := json.Unmarshal(l.Content, &text); err != nil {
-			return false
-		}
-		if strings.HasPrefix(text, "<task-notification") {
-			return false
-		}
-		c.add(ChatEntry{ID: "queued-" + l.Timestamp, Role: "user", Text: clipChatText(text)})
-		if c.pending == nil {
-			c.pending = make(map[string]bool)
-		}
-		c.pending[text] = true
-		return true
+		return c.queueOp(l)
 	}
 	if l.Type == "attachment" {
 		// A message typed while Claude works is queued and recorded as an
@@ -265,9 +260,8 @@ func (c *claudeChat) parseLine(line []byte) bool {
 			if l.Attachment.Prompt == "" {
 				return false
 			}
-			if c.pending[l.Attachment.Prompt] {
-				delete(c.pending, l.Attachment.Prompt)
-				return false // already shown by the enqueue
+			if shown, changed := c.takeDelivery(l.Attachment.Prompt); shown {
+				return changed // already shown by the enqueue
 			}
 			c.add(ChatEntry{ID: l.UUID, Role: "user", Text: clipChatText(l.Attachment.Prompt)})
 			return true
@@ -288,6 +282,13 @@ func (c *claudeChat) parseLine(line []byte) bool {
 		var s string
 		if err := json.Unmarshal(l.Message.Content, &s); err != nil {
 			return false
+		}
+		if l.Type == "user" {
+			// A queued message taken at the end of a turn comes back as a
+			// plain user line: the enqueue showed it already.
+			if shown, changed := c.takeDelivery(s); shown {
+				return changed
+			}
 		}
 		content = []claudeBlock{{Type: "text", Text: s}}
 	}
@@ -310,6 +311,90 @@ func (c *claudeChat) parseLine(line []byte) bool {
 	}
 	// Not the length: at chatMax, an entry in pushes one out.
 	return blockIdx > 0
+}
+
+// queueOp follows Claude's queue: an enqueue shows the message at once, as
+// queued; a dequeue (the head) or a remove (by its text) takes it out, and
+// the entry no longer shows as queued. A task notification is in the queue
+// too, so that a dequeue takes the right one, but it never shows.
+func (c *claudeChat) queueOp(l claudeLine) bool {
+	switch l.Operation {
+	case "enqueue":
+		var text string
+		if err := json.Unmarshal(l.Content, &text); err != nil {
+			return false
+		}
+		if strings.HasPrefix(text, "<task-notification") {
+			c.queue = append(c.queue, queuedItem{text: text})
+			return false
+		}
+		id := "queued-" + l.Timestamp
+		c.queue = append(c.queue, queuedItem{text: text, id: id})
+		c.add(ChatEntry{ID: id, Role: "user", Text: clipChatText(text), Queued: true})
+		return true
+	case "dequeue":
+		if len(c.queue) == 0 {
+			return false
+		}
+		it := c.queue[0]
+		c.queue = c.queue[1:]
+		return c.leave(it)
+	case "remove":
+		var text string
+		if err := json.Unmarshal(l.Content, &text); err != nil {
+			return false
+		}
+		for i, it := range c.queue {
+			if it.text == text {
+				c.queue = slices.Delete(c.queue, i, i+1)
+				return c.leave(it)
+			}
+		}
+	}
+	return false
+}
+
+// leave records that it left the queue: its delivery is still to come, and
+// its entry is no longer queued. It says whether the entry list changed.
+func (c *claudeChat) leave(it queuedItem) bool {
+	if it.id == "" {
+		return false
+	}
+	if c.delivered == nil {
+		c.delivered = make(map[string]int)
+	}
+	c.delivered[it.text]++
+	for i := range c.list {
+		if c.list[i].ID == it.id {
+			c.list[i].Queued = false
+			return true
+		}
+	}
+	return false
+}
+
+// takeDelivery says whether the delivery of text is that of a message the
+// enqueue showed already, and whether the entry list changed. A delivery
+// can come with no dequeue or remove seen before it: the message leaves the
+// queue then.
+func (c *claudeChat) takeDelivery(text string) (shown, changed bool) {
+	if n := c.delivered[text]; n > 0 {
+		if n == 1 {
+			delete(c.delivered, text)
+		} else {
+			c.delivered[text] = n - 1
+		}
+		return true, false
+	}
+	for i, it := range c.queue {
+		if it.id != "" && it.text == text {
+			c.queue = slices.Delete(c.queue, i, i+1)
+			changed = c.leave(it)
+			c.takeDelivery(text)
+			return true, changed
+		}
+	}
+	return false, false
 }
 
 // blockID returns the ID for a kept block of a line: the uuid for the first

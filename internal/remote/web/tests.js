@@ -750,6 +750,10 @@ export async function run(log) {
       { role: 'user', id: '1', text: 'go' }, { role: 'tool', id: '2', names: ['Read', 'Bash'] },
       { role: 'assistant', id: '4', text: 'done' }, { role: 'tool', id: '5', names: ['Edit'] },
     ]), JSON.stringify(blocks));
+    const q = chatBlocks([{ id: 'q', role: 'user', text: 'wait', queued: true }, { id: 'a', role: 'assistant', text: 'x', queued: true }]);
+    check('reading: a queued user message stays queued, nothing else does', same(q, [
+      { role: 'user', id: 'q', text: 'wait', queued: true }, { role: 'assistant', id: 'a', text: 'x' },
+    ]), JSON.stringify(q));
   }
 
   // ---- markdown

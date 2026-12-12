@@ -261,7 +261,8 @@ export function chatAvailable(sessions, key) {
 }
 
 // chatBlocks groups a chat's entries for the reading view: the tool calls
-// in a row make one line of their names, the rest one block each.
+// in a row make one line of their names, the rest one block each. A user
+// message still queued keeps queued: true.
 export function chatBlocks(entries) {
   const out = [];
   for (const e of entries || []) {
@@ -272,7 +273,10 @@ export function chatBlocks(entries) {
       else out.push({ role: 'tool', id: e.id, names: [e.text] });
       continue;
     }
-    out.push({ role: e.role === 'user' ? 'user' : 'assistant', id: e.id, text: e.text });
+    const b = { role: e.role === 'user' ? 'user' : 'assistant', id: e.id, text: e.text };
+    // A message still in the agent's queue: shown dimmed, it can be sent now.
+    if (b.role === 'user' && e.queued === true) b.queued = true;
+    out.push(b);
   }
   return out;
 }

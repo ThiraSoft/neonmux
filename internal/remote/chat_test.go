@@ -415,6 +415,82 @@ func TestClaudeChatPendingPrompt(t *testing.T) {
 	}
 }
 
+// A message enqueued shows as queued until it leaves the queue, whichever way
+// it does: absorbed in the turn (remove, then the attachment) or taken at the
+// end of it (dequeue, then a plain user line). A dequeue names nothing: it
+// takes the head, a task notification included. The user line that follows a
+// dequeue is the same message and does not show it twice.
+func TestClaudeChatQueuedState(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	entriesOf(t, c)
+	op := func(kind, ts, content string) {
+		line := fmt.Sprintf(`{"type":"queue-operation","operation":%q,"timestamp":%q`, kind, ts)
+		if content != "" {
+			b, _ := json.Marshal(content)
+			line += `,"content":` + string(b)
+		}
+		f.append("S1", line+"}\n")
+	}
+	queued := func(list []ChatEntry) []string {
+		var out []string
+		for _, e := range list {
+			if e.Queued {
+				out = append(out, e.Text)
+			}
+		}
+		return out
+	}
+
+	op("enqueue", "T1", "<task-notification>x</task-notification>")
+	op("enqueue", "T2", "first")
+	op("enqueue", "T3", "second")
+	list, _ := entriesOf(t, c)
+	if got := queued(list); !slices.Equal(got, []string{"first", "second"}) {
+		t.Fatalf("queued %q, want first and second", got)
+	}
+
+	// The head is the notification: the dequeue takes it, not "first".
+	op("dequeue", "T4", "")
+	if list, _ := entriesOf(t, c); !slices.Equal(queued(list), []string{"first", "second"}) {
+		t.Fatalf("after the notification's dequeue: queued %q", queued(list))
+	}
+
+	// "second" is absorbed mid-turn: no longer queued, and its attachment
+	// adds nothing.
+	op("remove", "T5", "second")
+	f.append("S1", `{"type":"attachment","uuid":"a2","attachment":{"type":"queued_command","prompt":"second","origin":{"kind":"human"}}}`+"\n")
+	list, changed := entriesOf(t, c)
+	if !changed || !slices.Equal(queued(list), []string{"first"}) {
+		t.Fatalf("after the remove: queued %q (changed %v)", queued(list), changed)
+	}
+	n := len(list)
+
+	// "first" is dequeued at the end of the turn, then written as a user line.
+	op("dequeue", "T6", "")
+	f.append("S1", `{"type":"user","uuid":"u1","message":{"role":"user","content":"first"}}`+"\n")
+	list, changed = entriesOf(t, c)
+	if !changed || len(queued(list)) != 0 || len(list) != n {
+		t.Fatalf("after the dequeue: queued %q, %d entries (want %d, changed %v): %+v", queued(list), len(list), n, changed, list)
+	}
+
+	// Sent while Claude waits: enqueue, dequeue and the user line at once.
+	op("enqueue", "T7", "idle")
+	op("dequeue", "T8", "")
+	f.append("S1", `{"type":"user","uuid":"u2","message":{"role":"user","content":"idle"}}`+"\n")
+	list, _ = entriesOf(t, c)
+	if len(list) != n+1 || list[n].Text != "idle" || list[n].Queued {
+		t.Fatalf("a message sent while idle: %+v", list[n-1:])
+	}
+
+	// The same text typed again later is a new message.
+	f.append("S1", `{"type":"user","uuid":"u3","message":{"role":"user","content":"idle"}}`+"\n")
+	if list, _ = entriesOf(t, c); len(list) != n+2 {
+		t.Fatalf("the same text again: %d entries, want %d", len(list), n+2)
+	}
+}
+
 // Once the list holds chatMax entries, a new one pushes the oldest out: the
 // length stays the same, and the reader must still say it changed. It did
 // not, and the phone stopped following a long conversation.
