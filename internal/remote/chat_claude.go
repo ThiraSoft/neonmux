@@ -66,12 +66,13 @@ type claudeBlock struct {
 // claudeChat tails the transcript of one Claude Code process. One reader per
 // process, used by the connection's loop only: no lock.
 type claudeChat struct {
-	home      string
-	pid       int
-	sessionID string // the session being followed, "" before the first read
-	path      string // its transcript, "" until it is found
-	offset    int64  // byte offset of the end of the last complete line parsed
-	bytesRead int64  // bytes read from that transcript so far
+	home       string
+	pid        int
+	sessionID  string // the session being followed, "" before the first read
+	transcript string // the transcript its pid file names (agentkit), "" for Claude's
+	path       string // its transcript, "" until it is found
+	offset     int64  // byte offset of the end of the last complete line parsed
+	bytesRead  int64  // bytes read from that transcript so far
 
 	list []ChatEntry // the last chatMax entries, oldest first
 
@@ -137,39 +138,47 @@ func (c *claudeChat) currentSession() (claudeSession, error) {
 }
 
 // start follows the transcript of session s from its beginning, dropping
-// what was read of the previous one. A transcript not found yet is not an
-// error here: Entries reports it once it knows there should be one.
+// what was read of the previous one. The transcript is found by readNew:
+// a session only gets one with its first message.
 func (c *claudeChat) start(s claudeSession) {
-	id := s.SessionID
-	c.sessionID = id
+	c.sessionID = s.SessionID
+	c.transcript = s.Transcript
 	c.list = nil
 	c.queue = nil
 	c.delivered = nil
 	c.offset = 0
 	c.bytesRead = 0
 	c.path = ""
+}
 
-	// agentkit names its transcript; it may not exist yet, it is written
-	// with the first message.
-	if s.Transcript != "" {
-		c.path = s.Transcript
+// findTranscript sets the path of the session's transcript once it exists:
+// the one agentkit names, else the one Claude Code keeps under projects,
+// in a directory named after its own fashion (the working directory with
+// its separators turned into dashes), so looked up, not computed.
+func (c *claudeChat) findTranscript() {
+	if c.transcript != "" {
+		if _, err := os.Stat(c.transcript); err == nil {
+			c.path = c.transcript
+		}
 		return
 	}
-	// The directory name is Claude's own (the working directory with its
-	// separators turned into dashes), so it is looked up, not computed.
-	matches, _ := filepath.Glob(filepath.Join(c.home, "projects", "*", id+".jsonl"))
+	matches, _ := filepath.Glob(filepath.Join(c.home, "projects", "*", c.sessionID+".jsonl"))
 	if len(matches) > 0 {
 		c.path = matches[0]
 	}
 }
 
 // readNew parses the lines appended since the last complete line and says
-// whether the entry list changed. A transcript grows to megabytes while only
+// whether the entry list changed. A transcript not written yet is an empty
+// conversation, not an error: the phone shows nothing rather than a path. A transcript grows to megabytes while only
 // its end is shown, so the first read starts at most chatTailMax bytes before
 // the end; a partial line there is dropped up to its newline.
 func (c *claudeChat) readNew() (bool, error) {
 	if c.path == "" {
-		return false, fmt.Errorf("claude session %s: no transcript", c.sessionID)
+		c.findTranscript()
+		if c.path == "" {
+			return false, nil // nothing said yet: an empty conversation
+		}
 	}
 	st, err := os.Stat(c.path)
 	if err != nil {

@@ -543,8 +543,8 @@ func TestClaudeChatNamedTranscript(t *testing.T) {
 	data, _ := json.Marshal(map[string]any{"pid": 4242, "sessionId": "K1", "transcript": elsewhere})
 	f.write(filepath.Join("sessions", "4242.json"), data)
 	c := newClaudeChat(f.home, 4242)
-	if _, _, err := c.Entries(); err == nil {
-		t.Fatal("a transcript not written yet gave no error")
+	if list, changed := entriesOf(t, c); len(list) != 0 || !changed {
+		t.Fatalf("a transcript not written yet: %d entries, changed %v; want none, changed", len(list), changed)
 	}
 	line := `{"type":"system","uuid":"s0","agentkit":{"role":"system","content":"s"}}` + "\n" +
 		`{"type":"user","uuid":"u1","message":{"role":"user","content":"go"},"agentkit":{"role":"user","content":"go"}}` + "\n" +
@@ -585,5 +585,22 @@ func TestClaudeChatSkipsNoResponse(t *testing.T) {
 	list, _ := entriesOf(t, newClaudeChat(f.home, 4242))
 	if !slices.Equal(list, want) {
 		t.Fatalf("entries %+v, want %+v", list, want)
+	}
+}
+
+// A session whose transcript is not written yet (nothing said) is an empty
+// conversation, not an error, and its first message shows once written.
+func TestClaudeChatTranscriptLater(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.writeSession("S3")
+	c := newClaudeChat(f.home, 4242)
+	if list, changed := entriesOf(t, c); len(list) != 0 || !changed {
+		t.Fatalf("%d entries, changed %v; want none, changed", len(list), changed)
+	}
+	f.write(filepath.Join("projects", "-x", "S3.jsonl"), []byte(userLine("u9", "first")))
+	list, changed := entriesOf(t, c)
+	if len(list) != 1 || list[0].Text != "first" || !changed {
+		t.Fatalf("entries %+v, changed %v", list, changed)
 	}
 }
