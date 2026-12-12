@@ -48,7 +48,7 @@ func newKey() string {
 
 // Commands relaunched after the Mac restarts, with their arguments.
 // Builds, servers and scripts never are.
-var defaultRelaunch = []string{"nvim", "vim", "vi", "less", "man", "htop", "btop", "top", "lazygit", "tig", "claude"}
+var defaultRelaunch = []string{"nvim", "vim", "vi", "less", "man", "htop", "btop", "top", "lazygit", "tig", "claude", "agentkit"}
 
 // startSession starts a terminal's session: in the daemon if it can be
 // reached (persistence), otherwise in the window. So while the daemon is

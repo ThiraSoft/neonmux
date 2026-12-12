@@ -195,7 +195,7 @@ func (r *Remote) voiceOn(device, pane string, out voiceOut) {
 		nf = newVoiceFollower(voiceFollowerDeps{
 			reg:    r.voice,
 			host:   r.host,
-			source: func(name string, pid int) ChatSource { return chatSources[name](r.chatHome, pid) },
+			source: r.chatSource,
 			svc:    svc,
 			onClose: func() {
 				r.voiceMu.Lock()

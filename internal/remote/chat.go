@@ -16,8 +16,20 @@ type ChatSource interface {
 	Entries() (list []ChatEntry, changed bool, err error)
 }
 
-// chatSources maps a foreground process name to the constructor of its reader.
-var chatSources = map[string]func(home string, pid int) ChatSource{"claude": newClaudeChat}
+// chatSources maps a foreground process name to the constructor of its
+// reader. agentkit writes its transcripts in Claude Code's layout and shape:
+// the same reader follows it, in its own directory.
+var chatSources = map[string]func(home string, pid int) ChatSource{"claude": newClaudeChat, "agentkit": newClaudeChat}
+
+// chatSource returns the reader of the agent name running as pid, in the
+// directory that agent keeps its sessions in.
+func (r *Remote) chatSource(name string, pid int) ChatSource {
+	home := r.chatHome
+	if name == "agentkit" {
+		home = r.agentkitHome
+	}
+	return chatSources[name](home, pid)
+}
 
 // HasChat reports whether the phone can read the conversation of a
 // foreground program of that name.

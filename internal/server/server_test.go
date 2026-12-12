@@ -301,6 +301,28 @@ func TestCaptureAndSendKeys(t *testing.T) {
 	}
 }
 
+func TestRelaunchAgentkit(t *testing.T) {
+	allowed := []string{"agentkit"}
+	cases := []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"agentkit"}, "agentkit -continue"},
+		{[]string{"/home/x/go/bin/agentkit", "-config", "a.json", "-compact"}, "agentkit -config a.json -compact -continue"},
+		// -p and its message go, as -v, which only goes with it.
+		{[]string{"agentkit", "-config", "a.json", "-v", "-p", "fix it", "-workdir", "/r"}, "agentkit -config a.json -workdir /r -continue"},
+		{[]string{"agentkit", "--p=-", "--model=m"}, "agentkit --model=m -continue"},
+		{[]string{"agentkit", "-session", "t.jsonl", "-p", "-"}, "agentkit -session t.jsonl"},
+		{[]string{"agentkit", "-resume", "abc"}, "agentkit -resume abc"},
+		{[]string{"agentkit", "--continue"}, "agentkit --continue"},
+	}
+	for _, c := range cases {
+		if got := strings.Join(relaunchable(c.argv, allowed), " "); got != c.want {
+			t.Errorf("%q: %q, want %q", c.argv, got, c.want)
+		}
+	}
+}
+
 func TestRelaunchClaude(t *testing.T) {
 	allowed := []string{"claude", "nvim"}
 	cases := []struct {

@@ -2,7 +2,7 @@
 
 How neonmux follows your agents, and how to run many of them without showing them all.
 
-neonmux knows what your agents are doing. Claude Code (2.1.295 or later) reports its own state to the terminal through the [Program Status Protocol](https://superlogical.com/rex/docs/build/program-status) (OSC 7501): ready, working along with what it is doing, blocked on a permission or a question, done or failed. neonmux implements this protocol, so there is nothing to set up. Any program that speaks it (Homebrew, Terraform…) benefits as well.
+neonmux knows what your agents are doing. Claude Code (2.1.295 or later) reports its own state to the terminal through the [Program Status Protocol](https://superlogical.com/rex/docs/build/program-status) (OSC 7501): ready, working along with what it is doing, blocked on a permission or a question, done or failed. neonmux implements this protocol, so there is nothing to set up. Any program that speaks it (Homebrew, Terraform…) benefits as well, [agentkit](https://github.com/ThiraSoft/agentkit) among them.
 
 - **Header**: in place of the terminal size, an icon and the agent's state with how long it has been in it ("Running the tests · 42s", "permission: Bash · 4m", "done · 3m"). Its changes since the last commit come first (`+120 −34`), read in the background without ever locking the git index.
 - **Bottom bar**: the same icon after each agent's name.

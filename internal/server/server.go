@@ -1014,7 +1014,53 @@ func relaunchable(argv, allowed []string) []string {
 			out = append(out, "--continue") // resumes the directory's conversation
 		}
 	}
+	if name == "agentkit" {
+		out = append([]string{name}, agentkitResumeArgs(argv[1:])...)
+	}
 	return out
+}
+
+// agentkitResumeArgs keeps the options of an agentkit command to relaunch it
+// after a restart, as for claude: without -p and its message (it would be
+// sent again) nor -v, which only goes with -p, and with -continue unless the
+// command names its session (-session, -resume, -continue). Go's flags take
+// one dash or two, and a value after a space or an equals sign.
+func agentkitResumeArgs(args []string) []string {
+	var out []string
+	named := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		flag, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !strings.HasPrefix(a, "-") {
+			continue // stray argument: agentkit takes none
+		}
+		switch flag {
+		case "p":
+			if !hasValue && i+1 < len(args) {
+				i++
+			}
+			continue
+		case "v":
+			continue
+		case "session", "resume", "continue":
+			named = true
+		}
+		out = append(out, a)
+		if agentkitValueFlags[flag] && !hasValue && i+1 < len(args) {
+			out = append(out, args[i+1])
+			i++
+		}
+	}
+	if !named {
+		out = append(out, "-continue") // resumes the directory's last conversation
+	}
+	return out
+}
+
+// agentkitValueFlags are the agentkit options followed by a value.
+var agentkitValueFlags = map[string]bool{
+	"config": true, "provider": true, "model": true, "base-url": true, "system": true,
+	"session": true, "resume": true, "workdir": true,
 }
 
 // claudeValueFlags are the claude options followed by a value.

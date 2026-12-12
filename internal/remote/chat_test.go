@@ -532,3 +532,38 @@ func TestClaudeChatThinkingReply(t *testing.T) {
 		t.Fatalf("entries %+v, want %+v", list, want)
 	}
 }
+
+// agentkit names its transcript in its pid file, wherever it lies (a file
+// given with -session): the reader follows that file, missing until the
+// first message is written.
+func TestClaudeChatNamedTranscript(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	elsewhere := filepath.Join(t.TempDir(), "task.jsonl")
+	data, _ := json.Marshal(map[string]any{"pid": 4242, "sessionId": "K1", "transcript": elsewhere})
+	f.write(filepath.Join("sessions", "4242.json"), data)
+	c := newClaudeChat(f.home, 4242)
+	if _, _, err := c.Entries(); err == nil {
+		t.Fatal("a transcript not written yet gave no error")
+	}
+	line := `{"type":"system","uuid":"s0","agentkit":{"role":"system","content":"s"}}` + "\n" +
+		`{"type":"user","uuid":"u1","message":{"role":"user","content":"go"},"agentkit":{"role":"user","content":"go"}}` + "\n" +
+		`{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Let me look."},{"type":"tool_use","id":"1","name":"look","input":{}}]}}` + "\n" +
+		`{"type":"user","uuid":"t1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":"seen"}]}}` + "\n" +
+		`{"type":"truncate","length":2}` + "\n"
+	if err := os.WriteFile(elsewhere, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := []ChatEntry{
+		{ID: "u1", Role: "user", Text: "go"},
+		{ID: "a1", Role: "assistant", Text: "Let me look."},
+		{ID: "a1#1", Role: "tool", Text: "look"},
+	}
+	list, _ := entriesOf(t, c)
+	if !slices.Equal(list, want) {
+		t.Fatalf("entries %+v, want %+v", list, want)
+	}
+	if !HasChat("agentkit") {
+		t.Error("HasChat(agentkit) is false")
+	}
+}

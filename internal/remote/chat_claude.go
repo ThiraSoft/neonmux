@@ -18,10 +18,13 @@ import (
 // reader tails that transcript: the phone gets the last messages while the
 // agent works, without the agent being asked anything.
 
-// claudeSession is what sessions/<pid>.json holds of a running process. Only
-// sessionId matters here, the other fields are Claude's own.
+// claudeSession is what sessions/<pid>.json holds of a running process:
+// sessionId, and for agentkit the path of its transcript, which may lie
+// outside projects (a file given with -session). The other fields are the
+// agent's own.
 type claudeSession struct {
-	SessionID string `json:"sessionId"`
+	SessionID  string `json:"sessionId"`
+	Transcript string `json:"transcript"`
 }
 
 // claudeLine is one line of a transcript, trimmed to what the phone shows.
@@ -96,15 +99,15 @@ func newClaudeChat(home string, pid int) ChatSource {
 // session file is read again every call: Claude Code writes a new one when
 // the conversation is cleared or resumed, and then the transcript changes.
 func (c *claudeChat) Entries() ([]ChatEntry, bool, error) {
-	id, err := c.currentSession()
+	s, err := c.currentSession()
 	if err != nil {
 		return nil, false, err
 	}
 	// A new session changes the list even before its transcript says
 	// anything: the phone must drop the previous conversation.
-	switched := id != c.sessionID
+	switched := s.SessionID != c.sessionID
 	if switched {
-		c.start(id)
+		c.start(s)
 	}
 	added, err := c.readNew()
 	if err != nil {
@@ -113,28 +116,29 @@ func (c *claudeChat) Entries() ([]ChatEntry, bool, error) {
 	return c.list, added || switched, nil
 }
 
-// currentSession returns the session id of the process. A missing or broken
+// currentSession returns the session of the process. A missing or broken
 // file is an error, not an empty list: a later call may succeed, Claude Code
 // writes it a moment after the process starts.
-func (c *claudeChat) currentSession() (string, error) {
+func (c *claudeChat) currentSession() (claudeSession, error) {
+	var s claudeSession
 	data, err := os.ReadFile(filepath.Join(c.home, "sessions", fmt.Sprintf("%d.json", c.pid)))
 	if err != nil {
-		return "", fmt.Errorf("claude session %d: %w", c.pid, err)
+		return s, fmt.Errorf("claude session %d: %w", c.pid, err)
 	}
-	var s claudeSession
 	if err := json.Unmarshal(data, &s); err != nil {
-		return "", fmt.Errorf("claude session %d: %w", c.pid, err)
+		return s, fmt.Errorf("claude session %d: %w", c.pid, err)
 	}
 	if s.SessionID == "" {
-		return "", errors.New("claude session: no sessionId")
+		return s, errors.New("claude session: no sessionId")
 	}
-	return s.SessionID, nil
+	return s, nil
 }
 
-// start follows the transcript of session id from its beginning, dropping
+// start follows the transcript of session s from its beginning, dropping
 // what was read of the previous one. A transcript not found yet is not an
 // error here: Entries reports it once it knows there should be one.
-func (c *claudeChat) start(id string) {
+func (c *claudeChat) start(s claudeSession) {
+	id := s.SessionID
 	c.sessionID = id
 	c.list = nil
 	c.queue = nil
@@ -143,6 +147,12 @@ func (c *claudeChat) start(id string) {
 	c.bytesRead = 0
 	c.path = ""
 
+	// agentkit names its transcript; it may not exist yet, it is written
+	// with the first message.
+	if s.Transcript != "" {
+		c.path = s.Transcript
+		return
+	}
 	// The directory name is Claude's own (the working directory with its
 	// separators turned into dashes), so it is looked up, not computed.
 	matches, _ := filepath.Glob(filepath.Join(c.home, "projects", "*", id+".jsonl"))

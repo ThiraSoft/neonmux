@@ -146,12 +146,13 @@ func New(cfg Config, host Host) (*Remote, error) {
 		name:    cfg.Name,
 		host:    host,
 
-		chatHome:   claudeConfigDir(),
-		voice:      newVoiceRegistry(time.Now),
-		push:       loadPushStore(cfg.Dir),
-		pushClient: &http.Client{Timeout: pushTimeout},
-		pushEvery:  pushInterval,
-		pushHostOK: applePushHost,
+		chatHome:     claudeConfigDir(),
+		agentkitHome: agentkitDir(),
+		voice:        newVoiceRegistry(time.Now),
+		push:         loadPushStore(cfg.Dir),
+		pushClient:   &http.Client{Timeout: pushTimeout},
+		pushEvery:    pushInterval,
+		pushHostOK:   applePushHost,
 	}
 	if cfg.VoiceURL != "" {
 		// No client timeout: speech streams for as long as a sentence lasts;
@@ -174,6 +175,16 @@ func claudeConfigDir() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".claude")
+}
+
+// agentkitDir is where agentkit keeps its sessions and transcripts, in the
+// same layout as Claude Code: $AGENTKIT_HOME when set, else ~/.agentkit.
+func agentkitDir() string {
+	if dir := os.Getenv("AGENTKIT_HOME"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".agentkit")
 }
 
 // OnChange registers f, called after every change of State. f runs on the

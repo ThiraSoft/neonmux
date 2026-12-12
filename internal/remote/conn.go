@@ -28,9 +28,11 @@ type Remote struct {
 	name    string
 	host    Host
 
-	// chatHome is the Claude config directory (~/.claude), where the
-	// conversation of a pane's agent is read from.
-	chatHome string
+	// chatHome is the Claude config directory (~/.claude), agentkitHome
+	// agentkit's (~/.agentkit): where the conversation of a pane's agent is
+	// read from.
+	chatHome     string
+	agentkitHome string
 
 	pairMu      sync.Mutex
 	pairing     *Pairing
@@ -1083,7 +1085,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 			// The agent was started again in the same pane: a new process,
 			// its own session file. Follow it from the start.
 			if pid := r.host.ForegroundPid(chatPane); pid != chatPid {
-				chat = chatSources[name](r.chatHome, pid)
+				chat = r.chatSource(name, pid)
 				chatPid, chatErr = pid, ""
 			}
 			list, changed, err := chat.Entries()
@@ -1614,7 +1616,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				}
 				stopChat() // another pane replaces what was read
 				chatPid = r.host.ForegroundPid(pane)
-				chat = chatSources[name](r.chatHome, chatPid)
+				chat = r.chatSource(name, chatPid)
 				chatPane = pane
 				chatTicker = time.NewTicker(chatPoll)
 				list, _, err := chat.Entries()

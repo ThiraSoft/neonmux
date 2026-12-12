@@ -36,7 +36,7 @@ The config is **reloaded as soon as it is saved**, for example after `mod+,` ope
   "focus_border_fade": 0.35,
   "pane_opacity": 70,
   "persist": true,
-  "restore_commands": ["nvim", "vim", "vi", "less", "man", "htop", "btop", "top", "lazygit", "tig", "claude"],
+  "restore_commands": ["nvim", "vim", "vi", "less", "man", "htop", "btop", "top", "lazygit", "tig", "claude", "agentkit"],
   "prewarm": true,
   "bindings": { "mod+x": "fx.confetti" },
   "agent_flash": true,
