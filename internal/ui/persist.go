@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,16 @@ type paneState struct {
 	Rows    int        `json:"rows,omitempty"`
 	// WS is the workspace of a pane put away with it (workspace.go).
 	WS int `json:"ws,omitempty"`
+	// Cell is the tile's cell in the grid (grid.go), column then line.
+	Cell []int `json:"cell,omitempty"`
+}
+
+// cell reads the saved cell, {0,0} when missing or malformed.
+func (ps paneState) cell() image.Point {
+	if len(ps.Cell) != 2 || ps.Cell[0] < 1 || ps.Cell[1] < 1 {
+		return image.Point{}
+	}
+	return image.Pt(ps.Cell[0], ps.Cell[1])
 }
 
 // wsSave is the layout of a hidden workspace. Focus indexes Panes.
@@ -43,6 +54,9 @@ type wsSave struct {
 	Ratio2 float64 `json:"ratio2"`
 	Focus  int     `json:"focus"`
 	Zoomed bool    `json:"zoomed,omitempty"`
+	// The shares of the grid's columns and lines (grid.go).
+	Cols []float64 `json:"cols,omitempty"`
+	Rows []float64 `json:"gridRows,omitempty"`
 }
 
 type layoutState struct {
@@ -52,6 +66,9 @@ type layoutState struct {
 	Ratio2  float64 `json:"ratio2"`
 	Focus   int     `json:"focus"`
 	Zoomed  bool    `json:"zoomed"`
+	// The shares of the grid's columns and lines (grid.go).
+	Cols []float64 `json:"cols,omitempty"`
+	Rows []float64 `json:"gridRows,omitempty"`
 	// Fullscreen keeps fullscreen from one launch to the next (neonmux
 	// restart after an update, for example).
 	Fullscreen bool        `json:"fullscreen,omitempty"`
@@ -83,7 +100,7 @@ func (a *App) saveLayout() {
 // layoutState describes the panes and the layout as they are saved.
 func (a *App) layoutState() layoutState {
 	st := layoutState{Version: 1, Layout: a.layout, Ratio: a.ratio, Ratio2: a.ratio2, Focus: a.focus, Zoomed: a.zoomed,
-		Fullscreen: ebiten.IsFullscreen(), Workspace: a.ws}
+		Fullscreen: ebiten.IsFullscreen(), Workspace: a.ws, Cols: a.grid.Cols, Rows: a.grid.Rows}
 	saved := map[Pane]int{} // index of each pane in st.Panes
 	for _, p := range a.panes {
 		n := len(st.Panes)
@@ -120,6 +137,9 @@ func (a *App) layoutState() layoutState {
 		if b := p.Base(); len(st.Panes) > n {
 			saved[p] = n
 			st.Panes[n].Name, st.Panes[n].WS = b.name, b.away
+			if c := b.cell; !b.floating && (!b.parked || b.away != 0) && c.X > 0 {
+				st.Panes[n].Cell = []int{c.X, c.Y}
+			}
 			st.Panes[n].Garage, st.Panes[n].Visitor = b.parked && b.away == 0, p == a.visitor
 			if b.floating || b.parked && !b.geom.empty() {
 				g := b.geom
@@ -141,7 +161,8 @@ func (a *App) layoutState() layoutState {
 		if !ok {
 			focus = -1
 		}
-		st.Workspaces[n] = wsSave{Layout: w.layout, Ratio: w.ratio, Ratio2: w.ratio2, Focus: focus, Zoomed: w.zoomed}
+		st.Workspaces[n] = wsSave{Layout: w.layout, Ratio: w.ratio, Ratio2: w.ratio2, Focus: focus, Zoomed: w.zoomed,
+			Cols: w.grid.Cols, Rows: w.grid.Rows}
 	}
 	return st
 }
@@ -210,6 +231,8 @@ func (a *App) restoreLayout() bool {
 			b.parked, b.hidden, b.away = true, true, ps.WS
 			if float {
 				b.floating, b.geom, b.z = true, *ps.Float, ps.Z
+			} else {
+				b.cell = ps.cell()
 			}
 			if t, ok := p.(*TermPane); ok {
 				sizes[t] = [2]int{ps.Cols, ps.Rows}
@@ -237,6 +260,7 @@ func (a *App) restoreLayout() bool {
 			b.floating, b.geom, b.z = true, *ps.Float, ps.Z
 			floats++
 		default:
+			b.cell = ps.cell()
 			tiles++
 		}
 		a.zTop = max(a.zTop, b.z)
@@ -260,7 +284,8 @@ func (a *App) restoreLayout() bool {
 		if n < 1 || n > maxWorkspaces || n == cur || w.Layout == "" {
 			continue
 		}
-		a.wss[n] = wsState{layout: w.Layout, ratio: w.Ratio, ratio2: w.Ratio2, zoomed: w.Zoomed, focus: byIndex[w.Focus]}
+		a.wss[n] = wsState{layout: w.Layout, ratio: w.Ratio, ratio2: w.Ratio2, zoomed: w.Zoomed, focus: byIndex[w.Focus],
+			grid: gridShares{Cols: w.Cols, Rows: w.Rows}}
 	}
 	if st.Layout != "" {
 		a.layout = st.Layout
@@ -268,6 +293,7 @@ func (a *App) restoreLayout() bool {
 	if st.Ratio > 0 {
 		a.ratio, a.ratio2 = st.Ratio, st.Ratio2
 	}
+	a.grid = gridShares{Cols: st.Cols, Rows: st.Rows}
 	a.focus = slices.Index(a.panes, focused)
 	if focused == nil || isParked(focused) {
 		a.focus = min(0, a.visibleCount()-1)

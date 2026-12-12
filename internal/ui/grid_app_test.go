@@ -1,8 +1,14 @@
 package ui
 
 import (
+	"encoding/json"
 	"image"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/ThiraSoft/neonmux/internal/theme"
 )
 
 // cellsOf lists the cells of the tiles, in pane order.
@@ -143,4 +149,63 @@ func TestFullTilesNewPaneTakesCell(t *testing.T) {
 		t.Fatalf("the new pane should take the cell of the parked one: %v", n.cell)
 	}
 	wantCells(t, cellsOf(a), pts(1, 1, 2, 1)...)
+}
+
+func TestGridRoundTrip(t *testing.T) {
+	t.Setenv("NEONMUX_STATE", t.TempDir())
+	a, _ := testApp()
+	a.layout, a.ratio, a.ratio2 = "tiles", 0.5, 0.5
+	a.focus = -1
+	var ps []Pane
+	for i := range 3 {
+		h := NewHelpPane(i + 1)
+		a.addPane(h)
+		ps = append(ps, h)
+	}
+	ps[0].Base().cell, ps[1].Base().cell, ps[2].Base().cell = image.Pt(1, 1), image.Pt(1, 2), image.Pt(2, 1)
+	a.grid = gridShares{Cols: []float64{0.3, 0.7}, Rows: []float64{0.5, 0.5}}
+	a.relayout()
+	a.setFocus(0)
+	a.do("ws.2") // workspace 1 hidden, with its grid
+	a.addPane(NewHelpPane(9))
+	a.addPane(NewHelpPane(10))
+	a.grid = gridShares{Cols: []float64{0.8, 0.2}, Rows: []float64{1}}
+	a.relayout()
+	data, _ := json.Marshal(a.layoutState())
+	if err := os.WriteFile(layoutPath(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := &App{cfg: DefaultConfig(), theme: theme.Get("neon-tokyo"), layout: "tiles", ratio: 0.5, ratio2: 0.5}
+	if !b.restoreLayout() {
+		t.Fatal("restore refused")
+	}
+	if !near(b.grid.Cols, []float64{0.8, 0.2}) {
+		t.Fatalf("shown workspace: cols %v", b.grid.Cols)
+	}
+	wantCells(t, cellsOf(b), pts(1, 1, 2, 1)...)
+	b.do("ws.1")
+	wantCells(t, cellsOf(b), pts(1, 1, 1, 2, 2, 1)...)
+	if !near(b.grid.Cols, []float64{0.3, 0.7}) {
+		t.Fatalf("hidden workspace: cols %v", b.grid.Cols)
+	}
+}
+
+func TestGridFromOldLayout(t *testing.T) {
+	t.Setenv("NEONMUX_STATE", t.TempDir())
+	old := `{"version":1,"layout":"tiles","ratio":0.6,"ratio2":0.4,"focus":0,"zoomed":false,
+"panes":[{"kind":"help"},{"kind":"help"},{"kind":"help"}]}`
+	if err := os.MkdirAll(filepath.Dir(layoutPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(layoutPath(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := &App{cfg: DefaultConfig(), theme: theme.Get("neon-tokyo"), layout: "tiles", ratio: 0.5, ratio2: 0.5}
+	if !b.restoreLayout() {
+		t.Fatal("restore refused")
+	}
+	got := gridRects(cellsOf(b), b.grid, area300)
+	if want := tile("tiles", 3, area300, 0.6, 0.4); !reflect.DeepEqual(got, want) {
+		t.Fatalf("grid %v, before %v", got, want)
+	}
 }

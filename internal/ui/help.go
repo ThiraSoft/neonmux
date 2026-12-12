@@ -363,7 +363,7 @@ func (a *App) helpRows() []helpRow {
 
 	section("Navigation")
 	group("focus the neighbor (from a tile: tiles only; in monocle, left and right go through the tiles in order)", "focus.left", "focus.down", "focus.up", "focus.right")
-	group("swap with the neighbor (a floating pane snaps to the edge)", "swap.left", "swap.down", "swap.up", "swap.right")
+	group("move to the next column or line (other layouts: swap; floating: snap to the edge)", "swap.left", "swap.down", "swap.up", "swap.right")
 	act("focus.layer", "switch from tiles to floating panes, and back")
 	act("mode.resize", "resize the tiles: h j k l, = rebalances, esc exits")
 

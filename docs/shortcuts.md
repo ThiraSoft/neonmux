@@ -12,15 +12,15 @@ If you set `mod` to `ctrl+shift`, a `mod+shift+…` shortcut lands on the same k
 | `mod+e` | file explorer, above the current pane (the same key closes it) |
 | `mod+w` | close the pane |
 | `mod+h/j/k/l` | focus left, down, up, right (in monocle, `h` and `l` go through the tiles in number order) |
-| `mod+shift+h/j/k/l` | swap the pane with its neighbor |
+| `mod+shift+h/j/k/l` | tiles: move the pane to the next column or line (see Grid below); other layouts: swap it with its neighbor |
 | `mod+1..9` | show workspace 1 to 9, from the top row or the keypad (physical keys, so it also works on AZERTY) |
 | `mod+shift+1..9` | send the pane to workspace 1 to 9 |
 | `mod+f` | zoom the pane (monocle) |
 | `mod+shift+f` | float the pane, or put it back as a tile |
 | `mod+a` | move the focus from the tiles to the floating panes, and back |
 | `mod+shift+r`, leader `,` or right-click on the header | rename the pane, right in its header (`enter` confirms, `esc` cancels, empty means automatic name) |
-| `mod+g` | next layout: tiles, columns, rows, monocle |
-| `mod+r` | i3-style resize mode (`h/j/k/l`, `=` to rebalance, `esc` to leave) |
+| `mod+g` | next layout: tiles (a grid), columns, rows, monocle |
+| `mod+r` | i3-style resize mode: in tiles, `h/l` the width of the pane's column and `k/j` the height of its line; `=` to rebalance, `esc` to leave |
 | `mod+u` or leader `[` | vim-style copy mode in the scrollback |
 | `mod+p` or leader `:` | fuzzy-search command palette |
 | `mod+i` or leader `?` | help: every active shortcut, config included, in a floating pane (`/` filters, `q` closes) |
@@ -58,6 +58,13 @@ The default macOS menu grabbed `cmd+h` to hide the application and `cmd+m` to mi
 **Image**: `+ -` zoom, `0` fit, `1` actual size, `h j k l` or drag with the mouse to pan, `i` to toggle smoothing, `n p` for the neighboring image, `q` to close. Animated GIFs are supported.
 
 **Browser**: a pane that shows a web page, rendered by a headless Brave, Chromium, Chrome, Edge or Vivaldi already on the machine. `mod+b` asks for an address: a URL, a bare host (`go.dev`, `localhost:8080`), a path (`~/site/index.html`) or anything else, which goes to DuckDuckGo. The same palette lists the bookmarks of the browsers on the machine (Brave, Chromium, Chrome, Edge, Vivaldi, every profile, read only): typing filters them, `↑ ↓` picks one, and `enter` opens the selected bookmark once the selection has moved, otherwise what you typed. Your own bookmarks come first, with a star: `ctrl+d` in the pane, or the star at the right of the bar, adds the page or removes it, and `mod+w` in the palette forgets the selected one. They live in `bookmarks.json`, next to the config, a plain list of names and addresses you can edit by hand. The browsers' files are never written. In the pane, the mouse, the wheel and the keyboard go to the page. `ctrl+l` or a click on the address types another one, `alt+←` `alt+→` go back and forward, `ctrl+r` or `f5` reloads, and the `‹ › ↻` buttons of the bar do the same. `mod+c` copies the page's selection and `mod+v` pastes into it. A link that opens a new window opens in the same pane. The page follows the pane's size and prefers a dark look. Sound plays, even from a pane out of sight (garage, another workspace, monocle): music goes on from the garage. Such a pane only stops streaming its frames until it comes back. While a video plays, frames come at one pixel per CSS pixel and a lower JPEG quality, which keeps it smoother at the cost of some sharpness. Video is still not as smooth as in a real browser: every frame is a JPEG that goes through the pipe. One browser serves every pane: it starts with the first one and quits with the last. It is driven over a pipe (`--remote-debugging-pipe`), never a network port, and keeps its own profile under neonmux's state directory, so logins stay from one launch to the next. Your own browser's passwords and history are not there. The browser comes from the `browser` key of the config, otherwise the first one found, Brave first, then the Chromium that Playwright downloads. Flatpak and Snap builds are not used: their sandbox does not pass the pipe through. Browser panes come back after a restart on the page they showed.
+
+**Grid**: in the tiles layout, each tile has a cell in a grid shared by the workspace, a column and a line. The grid has as many columns and lines as the cells use, and a column or a line left without a pane goes away. Each tile grows over the empty cells around it, first in height then in width, in pane order, so columns stay distinct: one pane in column 1 and three in column 2 gives a big pane on the left and three stacked on the right; one pane in line 1 and three in line 2 gives a pane across the top and three below.
+
+- A new pane opens in a new column right of the active tile, at its line. A tile back from the garage or from floating comes back the same way.
+- `mod+shift+h/l` moves the pane to the next column, at its line: if the cell is taken, it slips in and the panes below move down one line. At the edge, a new column opens.
+- `mod+shift+k/j` moves it up or down its column, swapping with the pane there. At the top or the bottom, a new line opens.
+- In `mod+r`, `h/l` and `k/j` change the share of the active pane's column and line, `=` evens them out. The cells and the shares are saved with the layout, per workspace.
 
 **Floating panes**: a floating pane sits above the tiles, in a corner or anywhere else, and does not take a tile slot (4 floating panes at most). It is handy for keeping a music player or a `btop` in sight while you work.
 
