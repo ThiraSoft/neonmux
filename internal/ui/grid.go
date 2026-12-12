@@ -207,3 +207,203 @@ func compactGrid(cells []image.Point, g gridShares) ([]image.Point, gridShares) 
 	}
 	return out, gridShares{Cols: cshares, Rows: rshares}
 }
+
+// equalShares is n equal parts.
+func equalShares(n int) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = 1 / float64(n)
+	}
+	return out
+}
+
+// fillShares returns shares of length n that sum to 1: equal parts when
+// the length or the sum does not fit.
+func fillShares(s []float64, n int) []float64 {
+	sum := 0.0
+	for _, v := range s {
+		sum += v
+	}
+	if len(s) != n || sum <= 0 {
+		return equalShares(n)
+	}
+	out := make([]float64, n)
+	for i, v := range s {
+		out[i] = v / sum
+	}
+	return out
+}
+
+// insertShare adds a part at index at (0-based), the mean of the others,
+// then renormalizes.
+func insertShare(s []float64, n, at int) []float64 {
+	s = fillShares(s, n)
+	mean := 1.0
+	if n > 0 {
+		mean = 1 / float64(n)
+	}
+	out := make([]float64, 0, n+1)
+	out = append(out, s[:at]...)
+	out = append(out, mean)
+	out = append(out, s[at:]...)
+	return fillShares(out, n+1)
+}
+
+// insertCol makes room for a column at col (1-based): the cells from col
+// on move right.
+func insertCol(cells []image.Point, g gridShares, col int) ([]image.Point, gridShares) {
+	cols, rows := gridSize(cells)
+	for i, p := range cells {
+		if p.X >= col {
+			cells[i].X++
+		}
+	}
+	return cells, gridShares{Cols: insertShare(g.Cols, cols, col-1), Rows: fillShares(g.Rows, rows)}
+}
+
+// insertRow makes room for a line at row (1-based).
+func insertRow(cells []image.Point, g gridShares, row int) ([]image.Point, gridShares) {
+	cols, rows := gridSize(cells)
+	for i, p := range cells {
+		if p.Y >= row {
+			cells[i].Y++
+		}
+	}
+	return cells, gridShares{Cols: fillShares(g.Cols, cols), Rows: insertShare(g.Rows, rows, row-1)}
+}
+
+// placeNew puts cell i, which has none, in a new column right of the
+// active tile, at its line. Without an active tile it goes right of the
+// last column, line 1, or to {1,1} in an empty grid.
+func placeNew(cells []image.Point, g gridShares, i, active int) ([]image.Point, gridShares) {
+	cells = append([]image.Point(nil), cells...)
+	cells[i] = image.Point{}
+	cols, _ := gridSize(cells)
+	if cols == 0 {
+		cells[i] = image.Pt(1, 1)
+		return cells, gridShares{Cols: []float64{1}, Rows: []float64{1}}
+	}
+	at := image.Pt(cols+1, 1)
+	if active >= 0 && active < len(cells) && active != i && cells[active].X > 0 {
+		at = cells[active].Add(image.Pt(1, 0))
+	}
+	cells, g = insertCol(cells, g, at.X)
+	cells[i] = at
+	return compactGrid(cells, g)
+}
+
+// moveCell moves tile i to the next column or line (left, right, up,
+// down). Sideways it joins the column at its line, pushing down the tiles
+// from there; up and down it swaps with the nearest tile of its column.
+// At an edge a new column or line opens. Empty columns and lines go.
+func moveCell(cells []image.Point, g gridShares, i int, dir string) ([]image.Point, gridShares) {
+	cells = append([]image.Point(nil), cells...)
+	cols, rows := gridSize(cells)
+	g = gridShares{Cols: fillShares(g.Cols, cols), Rows: fillShares(g.Rows, rows)}
+	p := cells[i]
+	if p.X < 1 {
+		return cells, g
+	}
+	switch dir {
+	case "left", "right":
+		c := p.X - 1
+		if dir == "right" {
+			c = p.X + 1
+		}
+		if c < 1 {
+			cells, g = insertCol(cells, g, 1)
+			c = 1
+		} else if c > cols {
+			cells, g = insertCol(cells, g, cols+1)
+		}
+		l := cells[i].Y
+		taken := false
+		for j, q := range cells {
+			if j != i && q == image.Pt(c, l) {
+				taken = true
+			}
+		}
+		if taken {
+			_, rows := gridSize(cells)
+			last := 0
+			for j, q := range cells {
+				if j != i && q.X == c {
+					last = max(last, q.Y)
+				}
+			}
+			if last >= rows {
+				g.Rows = insertShare(g.Rows, rows, rows)
+			}
+			for j, q := range cells {
+				if j != i && q.X == c && q.Y >= l {
+					cells[j].Y++
+				}
+			}
+		}
+		cells[i] = image.Pt(c, l)
+	case "up", "down":
+		step := -1
+		if dir == "down" {
+			step = 1
+		}
+		near := -1
+		for j, q := range cells {
+			if j == i || q.X != p.X || (q.Y-p.Y)*step <= 0 {
+				continue
+			}
+			if near < 0 || (q.Y-p.Y)*step < (cells[near].Y-p.Y)*step {
+				near = j
+			}
+		}
+		switch {
+		case near >= 0:
+			cells[i].Y, cells[near].Y = cells[near].Y, p.Y
+		case step < 0 && p.Y == 1:
+			cells, g = insertRow(cells, g, 1)
+			cells[i].Y = 1
+		case step > 0 && p.Y == rows:
+			cells, g = insertRow(cells, g, rows+1)
+			cells[i].Y = rows + 1
+		default:
+			cells[i].Y += step
+		}
+	}
+	return compactGrid(cells, g)
+}
+
+// resizeShare grows part i by delta, kept between 0.1 and 0.9; the other
+// parts give or take in proportion.
+func resizeShare(shares []float64, i int, delta float64) []float64 {
+	n := len(shares)
+	s := fillShares(shares, n)
+	if n < 2 || i < 0 || i >= n {
+		return s
+	}
+	v := min(0.9, max(0.1, s[i]+delta))
+	rest := 1 - s[i]
+	for j := range s {
+		if j == i {
+			continue
+		}
+		if rest > 0 {
+			s[j] = s[j] / rest * (1 - v)
+		} else {
+			s[j] = (1 - v) / float64(n-1)
+		}
+	}
+	s[i] = v
+	return s
+}
+
+// gridFromRatios turns the old ratio and ratio2 into shares: two columns
+// split by ratio, two lines by ratio2, equal parts otherwise.
+func gridFromRatios(cols, rows int, ratio, ratio2 float64) gridShares {
+	g := gridShares{Cols: equalShares(cols), Rows: equalShares(rows)}
+	if cols == 2 && ratio > 0 && ratio < 1 {
+		g.Cols = []float64{ratio, 1 - ratio}
+	}
+	if rows == 2 && ratio2 > 0 && ratio2 < 1 {
+		g.Rows = []float64{ratio2, 1 - ratio2}
+	}
+	return g
+}

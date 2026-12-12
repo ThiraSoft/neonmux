@@ -98,3 +98,93 @@ func near(a, b []float64) bool {
 	}
 	return true
 }
+
+func wantCells(t *testing.T, got []image.Point, want ...image.Point) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("cells: got %v, want %v", got, want)
+	}
+}
+
+func TestMoveLeftInsert(t *testing.T) {
+	c, _ := moveCell(pts(1, 1, 2, 1, 2, 2), gridShares{}, 2, "left")
+	wantCells(t, c, pts(1, 1, 2, 1, 1, 2)...)
+}
+
+func TestMoveLeftOccupied(t *testing.T) {
+	c, _ := moveCell(pts(1, 1, 1, 2, 2, 1), gridShares{}, 2, "left")
+	wantCells(t, c, pts(1, 2, 1, 3, 1, 1)...)
+}
+
+func TestMoveRightEdge(t *testing.T) {
+	c, g := moveCell(pts(1, 1, 2, 1, 2, 2), gridShares{}, 2, "right")
+	wantCells(t, c, pts(1, 1, 2, 1, 3, 2)...)
+	if len(g.Cols) != 3 || len(g.Rows) != 2 {
+		t.Fatalf("shares = %v", g)
+	}
+	c, _ = moveCell(pts(1, 1, 2, 1), gridShares{}, 1, "right")
+	wantCells(t, c, pts(1, 1, 2, 1)...)
+}
+
+func TestMoveUpSwap(t *testing.T) {
+	c, _ := moveCell(pts(1, 1, 2, 1, 2, 2), gridShares{}, 2, "up")
+	wantCells(t, c, pts(1, 1, 2, 2, 2, 1)...)
+}
+
+func TestMoveUpEdge(t *testing.T) {
+	c, g := moveCell(pts(1, 1, 2, 1), gridShares{}, 0, "up")
+	wantCells(t, c, pts(1, 1, 2, 2)...)
+	if len(g.Rows) != 2 {
+		t.Fatalf("shares = %v", g)
+	}
+}
+
+func TestMoveDownEmpty(t *testing.T) {
+	c, _ := moveCell(pts(1, 1, 2, 1, 2, 2), gridShares{}, 0, "down")
+	wantCells(t, c, pts(1, 2, 2, 1, 2, 2)...)
+}
+
+func TestMoveDownEdge(t *testing.T) {
+	// The pane goes to a new line 3; line 2, left empty, goes away
+	// (spec: the line a pane leaves disappears), so nothing moves.
+	c, g := moveCell(pts(1, 1, 1, 2, 2, 1), gridShares{}, 1, "down")
+	wantCells(t, c, pts(1, 1, 1, 2, 2, 1)...)
+	if len(g.Rows) != 2 {
+		t.Fatalf("shares = %v", g)
+	}
+}
+
+func TestPlaceNew(t *testing.T) {
+	c, _ := placeNew(pts(1, 1, 2, 1, 0, 0), gridShares{}, 2, 0)
+	wantCells(t, c, pts(1, 1, 3, 1, 2, 1)...)
+	c, _ = placeNew(pts(1, 1, 2, 1, 0, 0), gridShares{}, 2, -1)
+	wantCells(t, c, pts(1, 1, 2, 1, 3, 1)...)
+	c, _ = placeNew(pts(0, 0), gridShares{}, 0, -1)
+	wantCells(t, c, pts(1, 1)...)
+}
+
+func TestResizeShare(t *testing.T) {
+	if got := resizeShare([]float64{0.5, 0.5}, 0, 0.04); !near(got, []float64{0.54, 0.46}) {
+		t.Fatalf("got %v", got)
+	}
+	if got := resizeShare([]float64{0.88, 0.12}, 0, 0.04); !near(got, []float64{0.9, 0.1}) {
+		t.Fatalf("upper bound: %v", got)
+	}
+	if got := resizeShare([]float64{0.12, 0.88}, 0, -0.04); !near(got, []float64{0.1, 0.9}) {
+		t.Fatalf("lower bound: %v", got)
+	}
+	if got := resizeShare([]float64{1}, 0, 0.04); !near(got, []float64{1}) {
+		t.Fatalf("single: %v", got)
+	}
+}
+
+func TestGridFromRatios(t *testing.T) {
+	g := gridFromRatios(2, 2, 0.6, 0.3)
+	if !near(g.Cols, []float64{0.6, 0.4}) || !near(g.Rows, []float64{0.3, 0.7}) {
+		t.Fatalf("2x2: %v", g)
+	}
+	g = gridFromRatios(3, 1, 0.6, 0.3)
+	if !near(g.Cols, []float64{1.0 / 3, 1.0 / 3, 1.0 / 3}) || !near(g.Rows, []float64{1}) {
+		t.Fatalf("3x1: %v", g)
+	}
+}
