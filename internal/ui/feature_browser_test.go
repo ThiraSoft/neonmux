@@ -47,7 +47,9 @@ func TestBrowserPaneSaved(t *testing.T) {
 // pump runs what the goroutines posted and draws, until ok or timeout.
 func pump(t *testing.T, a *App, screen *ebiten.Image, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+	// A minute: the first wait includes the browser's start, which a
+	// loaded CI runner made longer than 15 s. It returns as soon as ok.
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); {
 		select {
 		case fn := <-a.posted:
 			fn()

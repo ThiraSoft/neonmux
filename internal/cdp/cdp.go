@@ -16,11 +16,17 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// callTimeout bounds a call that the browser never answers.
-const callTimeout = 15 * time.Second
+// callTimeout bounds a call that the browser never answers. startTimeout
+// bounds the first answer, which waits for the browser to start: a loaded
+// machine (a CI runner running the whole suite) took more than 15 s.
+var (
+	callTimeout  = 15 * time.Second
+	startTimeout = 60 * time.Second
+)
 
 // ErrClosed is returned by calls made after the browser went away.
 var ErrClosed = errors.New("browser closed")
@@ -42,6 +48,8 @@ type Browser struct {
 	pending  map[int64]chan reply
 	sessions map[string]Handler // by session id, "" for the browser
 	err      error              // why the browser went away
+
+	started atomic.Bool // the browser answered once: it is up
 }
 
 type reply struct {
@@ -139,6 +147,7 @@ func (b *Browser) read(r io.ReadCloser) {
 		if err != nil {
 			break
 		}
+		b.started.Store(true)
 		var m message
 		if json.Unmarshal(data[:len(data)-1], &m) != nil {
 			continue
@@ -230,6 +239,10 @@ func (b *Browser) forget(id int64) {
 }
 
 func (b *Browser) call(session, method string, params any, out any) error {
+	wait := callTimeout
+	if !b.started.Load() {
+		wait = startTimeout
+	}
 	ch, err := b.send(session, method, params, true)
 	if err != nil {
 		return err
@@ -243,7 +256,7 @@ func (b *Browser) call(session, method string, params any, out any) error {
 			return json.Unmarshal(r.result, out)
 		}
 		return nil
-	case <-time.After(callTimeout):
+	case <-time.After(wait):
 		return fmt.Errorf("%s: no answer from the browser", method)
 	}
 }
