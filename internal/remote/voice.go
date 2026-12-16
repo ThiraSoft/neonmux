@@ -195,7 +195,7 @@ func (r *Remote) voiceOn(device, pane string, out voiceOut) {
 		nf = newVoiceFollower(voiceFollowerDeps{
 			reg:    r.voice,
 			host:   r.host,
-			source: r.chatSource,
+			source: func(name string, pid int) ChatSource { return r.chatSource(name, pid, pane) },
 			svc:    svc,
 			onClose: func() {
 				r.voiceMu.Lock()
@@ -225,7 +225,7 @@ func (r *Remote) voiceOn(device, pane string, out voiceOut) {
 		}
 	}
 	f.attach(out)
-	if !voicehook.Installed(filepath.Join(r.chatHome, "settings.json")) {
+	if r.host.Foreground(pane) != "codex" && !voicehook.Installed(filepath.Join(r.chatHome, "settings.json")) {
 		_ = out.status(VoiceStatusMsg{Kind: "nohook"})
 	}
 	if r.voiceSvc == nil {

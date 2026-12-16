@@ -1085,7 +1085,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 			// The agent was started again in the same pane: a new process,
 			// its own session file. Follow it from the start.
 			if pid := r.host.ForegroundPid(chatPane); pid != chatPid {
-				chat = r.chatSource(name, pid)
+				chat = r.chatSource(name, pid, chatPane)
 				chatPid, chatErr = pid, ""
 			}
 			list, changed, err := chat.Entries()
@@ -1097,7 +1097,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					chatErr = err.Error()
 					sendChat(nil, err.Error())
 				}
-			case changed:
+			case changed || chatErr != "":
 				chatErr = ""
 				sendChat(list, "")
 			}
@@ -1616,7 +1616,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				}
 				stopChat() // another pane replaces what was read
 				chatPid = r.host.ForegroundPid(pane)
-				chat = r.chatSource(name, chatPid)
+				chat = r.chatSource(name, chatPid, pane)
 				chatPane = pane
 				chatTicker = time.NewTicker(chatPoll)
 				list, _, err := chat.Entries()

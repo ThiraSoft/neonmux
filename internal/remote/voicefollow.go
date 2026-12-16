@@ -62,14 +62,15 @@ type voiceFollower struct {
 	stopTick   chan struct{}
 
 	// The poll's own state, only touched by poll (one goroutine).
-	pollMu    sync.Mutex
-	chat      ChatSource
-	pid       int
-	started   bool
-	seen      map[string]bool
-	full      bool
-	agents    map[string]AgentInfo
-	agentsSet bool
+	pollMu      sync.Mutex
+	chat        ChatSource
+	codexThread string
+	pid         int
+	started     bool
+	seen        map[string]bool
+	full        bool
+	agents      map[string]AgentInfo
+	agentsSet   bool
 }
 
 // newVoiceFollower starts the follower's speaker; poll is the caller's to
@@ -207,6 +208,11 @@ func (f *voiceFollower) pollChat() {
 	if err != nil {
 		return
 	}
+	// Resuming another Codex thread keeps the TUI process alive.
+	if c, ok := f.chat.(*codexChat); ok && c.thread != f.codexThread {
+		f.codexThread = c.thread
+		f.started = false
+	}
 	if !f.started {
 		f.seen = make(map[string]bool, len(list))
 		for _, e := range list {
@@ -235,7 +241,7 @@ func (f *voiceFollower) pollChat() {
 			hushed, sawUser = false, true
 		case "assistant":
 			if !hushed {
-				say = append(say, sentences(spokenText(e.Text, f.full))...)
+				say = append(say, sentences(spokenText(e.Text, f.full || name == "codex"))...)
 			}
 		}
 	}
