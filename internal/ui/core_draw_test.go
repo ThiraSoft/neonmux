@@ -124,6 +124,20 @@ func TestHiddenNotifyNoFrames(t *testing.T) {
 	}
 }
 
+func TestWindowFocusAcknowledgesActiveBell(t *testing.T) {
+	a, ts := coreApp(t, 2)
+	a.focus = 0
+	ts[0].notify, ts[1].notify = "bell", "bell"
+	a.windowFocus(false)
+	if ts[0].notify == "" {
+		t.Fatal("leaving the window cleared the bell")
+	}
+	a.windowFocus(true)
+	if ts[0].notify != "" || ts[1].notify != "bell" {
+		t.Fatalf("after focus: active %q, background %q", ts[0].notify, ts[1].notify)
+	}
+}
+
 // TestFocusGlowFrames: the focus border lights up again on every pane
 // change, not when coming back to the window. It only asks for frames
 // while it dims.

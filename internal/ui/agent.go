@@ -222,8 +222,9 @@ func pulsing(p Pane) bool {
 	return ok && t.hasProg && t.prog.State == vt.PSBlocked && t.prog.Kind == "question"
 }
 
-// markSeen records that a finished agent was seen.
+// markSeen acknowledges notifications and records a finished agent as seen.
 func (p *TermPane) markSeen() {
+	p.notify = ""
 	if p.hasProg && (p.prog.State == vt.PSDone || p.prog.State == vt.PSError) && !p.progSeen {
 		p.progSeen = true
 		p.dirty = true
