@@ -9,7 +9,7 @@ import { startScan } from './pair.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
-import { Player, Recorder, Awake, LiveRecord, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
+import { Player, Recorder, audioSession, Awake, LiveRecord, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 
@@ -547,6 +547,7 @@ function carAudio() {
   if (!AC) return;
   if (S.audio) S.audio.close().catch(() => {});
   if (S.player) S.player.stop();
+  audioSession('playback');
   S.audio = new AC();
   S.player = new Player(S.audio);
   S.recorder = new Recorder(S.audio);

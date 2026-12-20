@@ -226,6 +226,14 @@ export class Player {
   }
 }
 
+// audioSession sets the page's audio session type where the browser has one
+// (Safari, iOS 16.4 and later). Left at play-and-record once the microphone
+// served, iOS plays everything as a phone call: voice processing, muffled
+// sound, the call icon on the volume. Other browsers: nothing to do.
+export function audioSession(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* refused: keep the current one */ }
+}
+
 // Recorder captures the microphone as floats at the context's rate.
 export class Recorder {
   constructor(ctx) {
@@ -240,6 +248,7 @@ export class Recorder {
       this.ctx.nmxWorklet = this.ctx.audioWorklet.addModule('/voice-worklet.js');
     }
     await this.ctx.nmxWorklet;
+    audioSession('play-and-record');
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
     this.input = this.ctx.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(this.ctx, 'nmx-capture');
@@ -254,6 +263,7 @@ export class Recorder {
     if (this.input) this.input.disconnect();
     if (this.stream) for (const t of this.stream.getTracks()) t.stop();
     this.node = this.input = this.stream = null;
+    audioSession('playback'); // the replies sound as media again
   }
 }
 
