@@ -60,6 +60,7 @@ type App struct {
 	opts Options
 
 	web browserHost // headless browser of the browser panes (browser.go)
+	tts paneTTS     // the panes' speech (desktopvoice.go)
 
 	theme    *theme.Theme
 	termFont *gfx.Font
@@ -793,6 +794,7 @@ func (a *App) Shutdown() {
 	a.shutdownBrowser()
 	for _, p := range a.panes {
 		if t, ok := p.(*TermPane); ok && t.s != nil {
+			t.stopSpeech()
 			// A daemon session goes on without the window. A local session
 			// (no daemon, or opened while it was lost) ends with it.
 			if _, remote := t.s.(remoteBackend); remote {

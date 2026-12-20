@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
 )
 
 const (
@@ -190,9 +192,9 @@ type ReadingMsg struct {
 // ChatMsg carries the entries of the pane being read, oldest first, or why
 // there are none: Entries is empty, never null, in both cases.
 type ChatMsg struct {
-	Pane    string      `json:"pane"`
-	Entries []ChatEntry `json:"entries"`
-	Error   string      `json:"error,omitempty"`
+	Pane    string            `json:"pane"`
+	Entries []agentchat.Entry `json:"entries"`
+	Error   string            `json:"error,omitempty"`
 }
 
 // VoiceMsg turns the car mode of the phone on (or moves it to Pane) or off;

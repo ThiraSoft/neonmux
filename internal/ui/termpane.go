@@ -16,6 +16,7 @@ import (
 
 	"github.com/ThiraSoft/neonmux/internal/shell"
 	"github.com/ThiraSoft/neonmux/internal/theme"
+	"github.com/ThiraSoft/neonmux/internal/voice"
 	"github.com/ThiraSoft/neonmux/vt"
 )
 
@@ -107,6 +108,7 @@ type TermPane struct {
 	s            termBackend // local session or daemon session
 	t            *vt.Terminal
 	startEr      error
+	speech       *voice.Follower // reads its agent's answers aloud, nil when off (desktopvoice.go)
 
 	r       termRenderer
 	clip    subImage  // destination clipped to the content area
@@ -1614,6 +1616,7 @@ func (p *TermPane) drawOverlay(ctx *Ctx, focused bool) {
 // (SIGHUP, then SIGKILL); the pane itself stops waking the renderer
 // right away.
 func (p *TermPane) Close() {
+	p.stopSpeech()
 	p.quiet.Store(true)
 	if p.s != nil {
 		p.s.Close()

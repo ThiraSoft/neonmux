@@ -177,9 +177,10 @@ type Colors struct {
 
 // Meta describes the state of a session for the pane header.
 type Meta struct {
-	Name  string `json:"name"`
-	Cwd   string `json:"cwd"`
-	FgCwd string `json:"fg_cwd,omitempty"` // directory of the foreground program
+	FgPgid int    `json:"fg_pgid,omitempty"` // process group in the foreground of the terminal
+	Name   string `json:"name"`
+	Cwd    string `json:"cwd"`
+	FgCwd  string `json:"fg_cwd,omitempty"` // directory of the foreground program
 }
 
 // Request is a CLI command (`neonmux open`, `notify`, `fx`…).

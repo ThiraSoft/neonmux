@@ -1,7 +1,16 @@
-package remote
+// Package agentchat reads the conversation of a coding agent running in a
+// terminal (Claude Code, agentkit, Codex) from the files the agent writes,
+// without asking the agent anything. The phone's reading view and the voice
+// followers use it.
+package agentchat
 
-// ChatEntry is one message of an agent conversation, as the phone shows it.
-type ChatEntry struct {
+import (
+	"os"
+	"path/filepath"
+)
+
+// Entry is one message of an agent conversation.
+type Entry struct {
 	ID   string `json:"id"`   // stable within the conversation
 	Role string `json:"role"` // "user", "assistant" or "tool"
 	Text string `json:"text"` // markdown for user and assistant, the tool name for tool
@@ -9,37 +18,78 @@ type ChatEntry struct {
 	Queued bool `json:"queued,omitempty"`
 }
 
-// ChatSource follows one agent session and returns its last entries.
-type ChatSource interface {
-	// Entries returns the last entries, at most chatMax, oldest first.
+// Source follows one agent session and returns its last entries.
+type Source interface {
+	// Entries returns the last entries, at most Max, oldest first.
 	// changed is false when nothing new was read since the last call.
-	Entries() (list []ChatEntry, changed bool, err error)
-}
-
-// chatSources maps a foreground process name to the constructor of its
-// reader. agentkit writes its transcripts in Claude Code's layout and shape:
-// the same reader follows it, in its own directory.
-var chatSources = map[string]func(*Remote, string, int) ChatSource{
-	"claude":   func(r *Remote, _ string, pid int) ChatSource { return newClaudeChat(r.chatHome, pid) },
-	"agentkit": func(r *Remote, _ string, pid int) ChatSource { return newClaudeChat(r.agentkitHome, pid) },
-	"codex":    newCodexChat,
-}
-
-// chatSource returns the reader of the agent name running as pid, in the
-// directory that agent keeps its sessions in.
-func (r *Remote) chatSource(name string, pid int, pane string) ChatSource {
-	return chatSources[name](r, pane, pid)
-}
-
-// HasChat reports whether the phone can read the conversation of a
-// foreground program of that name.
-func HasChat(name string) bool {
-	_, ok := chatSources[name]
-	return ok
+	Entries() (list []Entry, changed bool, err error)
 }
 
 const (
-	chatMax     = 40       // entries kept
-	chatTextMax = 64 << 10 // bytes of one entry's text
-	chatTailMax = 8 << 20  // bytes read at most from the end of a transcript on the first read
+	Max     = 40       // entries kept
+	textMax = 64 << 10 // bytes of one entry's text
+	tailMax = 8 << 20  // bytes read at most from the end of a transcript on the first read
 )
+
+// Dirs are the directories the agents keep their sessions in.
+type Dirs struct {
+	Claude   string // Claude Code's config directory
+	Agentkit string // agentkit's, in Claude Code's layout
+	Codex    string // Codex's home
+}
+
+// DefaultDirs returns the directories the agents use: $CLAUDE_CONFIG_DIR,
+// $AGENTKIT_HOME and $CODEX_HOME when set, else ~/.claude, ~/.agentkit and
+// ~/.codex. An empty home (no home directory known) simply reads nothing.
+func DefaultDirs() Dirs {
+	home, _ := os.UserHomeDir()
+	dir := func(env, name string) string {
+		if d := os.Getenv(env); d != "" {
+			return d
+		}
+		if home == "" {
+			return ""
+		}
+		return filepath.Join(home, name)
+	}
+	return Dirs{
+		Claude:   dir("CLAUDE_CONFIG_DIR", ".claude"),
+		Agentkit: dir("AGENTKIT_HOME", ".agentkit"),
+		Codex:    dir("CODEX_HOME", ".codex"),
+	}
+}
+
+// Has reports whether the conversation of a foreground program of that name
+// can be read.
+func Has(name string) bool {
+	switch name {
+	case "claude", "agentkit", "codex":
+		return true
+	}
+	return false
+}
+
+// Open returns the reader of the agent name running as pid, nil for a
+// program Has refuses. title gives the terminal's title: Codex names its
+// thread there. agentkit writes its transcripts in Claude Code's layout and
+// shape: the same reader follows it, in its own directory.
+func Open(name string, pid int, dirs Dirs, title func() string) Source {
+	switch name {
+	case "claude":
+		return newClaudeChat(dirs.Claude, pid)
+	case "agentkit":
+		return newClaudeChat(dirs.Agentkit, pid)
+	case "codex":
+		return newCodexChat(dirs.Codex, title)
+	}
+	return nil
+}
+
+// Thread is the Codex thread a reader follows, "" for another agent or
+// before it is known. Resuming another thread keeps the Codex process.
+func Thread(s Source) string {
+	if c, ok := s.(*codexChat); ok {
+		return c.thread
+	}
+	return ""
+}

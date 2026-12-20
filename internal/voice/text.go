@@ -1,4 +1,4 @@
-package remote
+package voice
 
 import (
 	"regexp"
@@ -22,10 +22,10 @@ var (
 	speechUnderline = regexp.MustCompile(`\b_([^_]+)_\b`)
 )
 
-// spokenText returns the part of a markdown message to be said aloud. With full,
+// SpokenText returns the part of a markdown message to be said aloud. With full,
 // the whole message is kept except code, tables and details blocks. Without it,
 // only the text up to the first code, table, heading, rule or details marker is kept.
-func spokenText(md string, full bool) string {
+func SpokenText(md string, full bool) string {
 	var kept []string
 	inCode, inDetails := false, false
 	for _, line := range strings.Split(md, "\n") {
@@ -92,9 +92,9 @@ func plainLine(t string) string {
 	return strings.TrimSpace(t)
 }
 
-// sentences splits text into sentences, after a sentence-ending punctuation mark
+// Sentences splits text into sentences, after a sentence-ending punctuation mark
 // followed by a space or the end of the text, and at each newline.
-func sentences(text string) []string {
+func Sentences(text string) []string {
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
 		var cur strings.Builder

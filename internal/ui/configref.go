@@ -62,11 +62,18 @@ var configHelp = map[string]string{
 	"agent_flash_count":    "how many flashes, 1 to 10",
 	"agent_flash_duration": "each flash, in seconds, 0.1 to 5",
 
-	"remote":           "remote control from a phone (read when the daemon starts)",
-	"remote_idle_off":  "minutes without a phone before remote control turns off, 0 never",
-	"remote_port":      "UDP port of remote control (WebTransport)",
-	"remote_page_port": "local port of the page tailscale serve publishes",
-	"voice_url":        "the voice service of the phone's car mode (gladyss)",
+	"remote":            "remote control from a phone (read when the daemon starts)",
+	"remote_idle_off":   "minutes without a phone before remote control turns off, 0 never",
+	"remote_port":       "UDP port of remote control (WebTransport)",
+	"remote_page_port":  "local port of the page tailscale serve publishes",
+	"voice_url":         "the voice service of the phone's car mode and of the panes' TTS, without /v1",
+	"voice_provider":    "gladyss, or openai for any service with OpenAI's /v1/audio routes",
+	"voice_api_key_env": "the environment variable holding the service's API key, empty for none",
+	"voice_model":       "the speech model, empty for the provider's default",
+	"voice_name":        "the voice, empty for the provider's default",
+	"voice_stt_model":   "the transcription model, empty for the provider's default",
+	"voice_options":     "more fields of the speech request, as they are (gladyss: engine, autotune)",
+	"voice_timeout":     "seconds the voice service may stay silent before a sentence is given up, 0 for 15",
 }
 
 // configReference returns the content of the reference file.

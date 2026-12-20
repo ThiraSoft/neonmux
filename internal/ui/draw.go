@@ -229,6 +229,9 @@ func (a *App) maybeScreenshot(screen *ebiten.Image) {
 // cannot be mistaken for each other once put end to end.
 func (a *App) statusSignature(now time.Time) []byte {
 	b := append(a.sigBuf[:0], a.mode...)
+	if a.tts.muted {
+		b = append(b, "\x00tts-muted"...)
+	}
 	b = strconv.AppendInt(append(b, 0), int64(a.focus), 10)
 	if a.renaming != nil {
 		b = append(b, "\x00rename"...)
@@ -251,6 +254,9 @@ func (a *App) statusSignature(now time.Time) []byte {
 			b = append(b, "\x00float"...)
 		}
 		if t, ok := p.(*TermPane); ok {
+			if t.speech != nil {
+				b = append(b, "\x00tts"...)
+			}
 			g, _ := t.barIcon(a.theme)
 			b = append(append(b, 0), g...)
 		}
@@ -330,6 +336,13 @@ func (a *App) drawPane(ctx *Ctx, dst *ebiten.Image, p Pane, idx int, focused boo
 	iconS := float32(max(1, f.CellH/9))
 	drawIcon(P, p.Kind(), x, float32(r.Min.Y)+(float32(header)-6*iconS)/2, iconS, th.Accent2)
 	x += 6*iconS + float32(f.CellW)
+	if t, ok := p.(*TermPane); ok && t.speech != nil {
+		c := th.Accent2
+		if a.tts.muted {
+			c = th.Dim
+		}
+		x += P.Text(f, x, ty, "TTS", c, 1) + float32(f.CellW)
+	}
 
 	// On the right: an agent's badge (otherwise the pane info) and its change
 	// counter. The texts are only rebuilt when what they show changes
@@ -634,6 +647,9 @@ func (a *App) drawStatus(ctx *Ctx, dst *ebiten.Image) {
 	x := a.segment(P, 0, y, h, mode, th.BG, modeBG)
 	x += float32(f.CellW)
 	ty := y + (h-float32(f.CellH))/2
+	if a.tts.muted {
+		x += P.Text(f, x, ty, "TTS MUTED", th.Warn, 1) + float32(f.CellW)*2
+	}
 	if a.workspacesShown() {
 		x = a.drawWorkspaces(ctx, x, y, h, ty)
 	}
@@ -685,7 +701,11 @@ func (a *App) drawStatus(ctx *Ctx, dst *ebiten.Image) {
 
 	for i, p := range a.panes[:a.visibleCount()] {
 		b := p.Base()
-		key := barKey{i, displayName(p), isFloat(p), b.notify != ""}
+		name := displayName(p)
+		if t, ok := p.(*TermPane); ok && t.speech != nil {
+			name = "TTS " + name
+		}
+		key := barKey{i, name, isFloat(p), b.notify != ""}
 		label := b.texts.bar.get(key, func() string {
 			l := itoa(key.num+1) + " " + gfx.Truncate(key.name, 14)
 			if key.float {

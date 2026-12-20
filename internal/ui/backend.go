@@ -21,6 +21,7 @@ type termBackend interface {
 	Resize(cols, rows, pxW, pxH int)
 	Done() <-chan struct{}
 	ForegroundName() string
+	ForegroundPgid() int   // process group in the foreground, 0 if unknown
 	ForegroundCwd() string // directory of the foreground program, empty for the shell
 	Cwd() string
 	Close()  // ends the process

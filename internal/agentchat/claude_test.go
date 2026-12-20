@@ -1,4 +1,4 @@
-package remote
+package agentchat
 
 import (
 	"encoding/json"
@@ -98,7 +98,7 @@ func assistantLine(uuid, text string) string {
 }
 
 // entriesOf reads the entries of a reader, failing the test on an error.
-func entriesOf(t *testing.T, c ChatSource) ([]ChatEntry, bool) {
+func entriesOf(t *testing.T, c Source) ([]Entry, bool) {
 	t.Helper()
 	list, changed, err := c.Entries()
 	if err != nil {
@@ -107,14 +107,14 @@ func entriesOf(t *testing.T, c ChatSource) ([]ChatEntry, bool) {
 	return list, changed
 }
 
-// The transcript holds more than the phone shows: only the last chatMax, in
+// The transcript holds more than the phone shows: only the last Max, in
 // order, and nothing new on the next call.
 func TestClaudeChatBasic(t *testing.T) {
 	t.Parallel()
 	f := newChatFixture(t)
 	c := newClaudeChat(f.home, 4242)
 
-	want := []ChatEntry{
+	want := []Entry{
 		{ID: "u3", Role: "user", Text: "hello **there**"},
 		{ID: "a2", Role: "assistant", Text: "# Title\n\nbody"},
 		{ID: "a3", Role: "tool", Text: "Bash"},
@@ -152,7 +152,7 @@ func TestClaudeChatAppend(t *testing.T) {
 	if len(list) != len(before)+1 {
 		t.Fatalf("%d entries, want %d", len(list), len(before)+1)
 	}
-	if last := list[len(list)-1]; last != (ChatEntry{ID: "a5", Role: "assistant", Text: "later"}) {
+	if last := list[len(list)-1]; last != (Entry{ID: "a5", Role: "assistant", Text: "later"}) {
 		t.Errorf("last entry %+v, want the appended one", last)
 	}
 	if !slices.Equal(list[:len(before)], before) {
@@ -187,7 +187,7 @@ func TestClaudeChatPartialLine(t *testing.T) {
 	if len(list) != len(before)+1 {
 		t.Fatalf("%d entries, want %d (the line read twice?)", len(list), len(before)+1)
 	}
-	if last := list[len(list)-1]; last != (ChatEntry{ID: "u5", Role: "user", Text: "half written"}) {
+	if last := list[len(list)-1]; last != (Entry{ID: "u5", Role: "user", Text: "half written"}) {
 		t.Errorf("last entry %+v, want the completed one", last)
 	}
 }
@@ -203,8 +203,8 @@ func TestClaudeChatKeepsLast(t *testing.T) {
 	f.write(filepath.Join("projects", "-x", "S1.jsonl"), []byte(b.String()))
 
 	list, _ := entriesOf(t, newClaudeChat(f.home, 4242))
-	if len(list) != chatMax {
-		t.Fatalf("%d entries, want the cap %d", len(list), chatMax)
+	if len(list) != Max {
+		t.Fatalf("%d entries, want the cap %d", len(list), Max)
 	}
 	if list[0].ID != "u60" || list[len(list)-1].ID != "u99" {
 		t.Errorf("first %q last %q, want u60 and u99", list[0].ID, list[len(list)-1].ID)
@@ -234,8 +234,8 @@ func TestClaudeChatTail(t *testing.T) {
 	if !ok {
 		t.Fatalf("newClaudeChat gave %T, want *claudeChat", c)
 	}
-	if cc.bytesRead > chatTailMax {
-		t.Errorf("%d bytes read on the first call, want at most %d", cc.bytesRead, chatTailMax)
+	if cc.bytesRead > tailMax {
+		t.Errorf("%d bytes read on the first call, want at most %d", cc.bytesRead, tailMax)
 	}
 }
 
@@ -252,8 +252,8 @@ func TestClaudeChatLongText(t *testing.T) {
 		t.Fatalf("%d entries, want 1", len(list))
 	}
 	got := list[0].Text
-	if len(got) > chatTextMax {
-		t.Fatalf("%d bytes of text, want at most %d", len(got), chatTextMax)
+	if len(got) > textMax {
+		t.Fatalf("%d bytes of text, want at most %d", len(got), textMax)
 	}
 	if !utf8.ValidString(got) {
 		t.Error("text is not valid UTF-8: cut on a rune boundary")
@@ -279,7 +279,7 @@ func TestClaudeChatNewSession(t *testing.T) {
 	if !changed {
 		t.Error("new session: changed false, want true")
 	}
-	want := []ChatEntry{{ID: "n1", Role: "user", Text: "after clear"}}
+	want := []Entry{{ID: "n1", Role: "user", Text: "after clear"}}
 	if !slices.Equal(list, want) {
 		t.Fatalf("entries %+v, want %+v", list, want)
 	}
@@ -307,10 +307,15 @@ func TestClaudeChatMissing(t *testing.T) {
 }
 
 // Every agent the daemon knows how to read is listed here.
-func TestClaudeChatSources(t *testing.T) {
+func TestOpenKnownAgents(t *testing.T) {
 	t.Parallel()
-	if chatSources["claude"] == nil {
-		t.Fatal("no reader for claude")
+	for _, name := range []string{"claude", "agentkit", "codex"} {
+		if !Has(name) || Open(name, 1, Dirs{}, func() string { return "" }) == nil {
+			t.Errorf("no reader for %s", name)
+		}
+	}
+	if Has("bash") || Open("bash", 1, Dirs{}, nil) != nil {
+		t.Error("a reader for bash")
 	}
 }
 
@@ -363,7 +368,7 @@ func TestClaudeChatQueuedPrompt(t *testing.T) {
 	if !changed || len(list) != 4 {
 		t.Fatalf("%d entries (changed %v), want 4: %+v", len(list), changed, list)
 	}
-	if got, want := list[3], (ChatEntry{ID: "q1", Role: "user", Text: "typed **meanwhile**"}); got != want {
+	if got, want := list[3], (Entry{ID: "q1", Role: "user", Text: "typed **meanwhile**"}); got != want {
 		t.Fatalf("last entry %+v, want %+v", got, want)
 	}
 }
@@ -381,7 +386,7 @@ func TestClaudeChatSkipsNotifications(t *testing.T) {
 	if len(list) != 4 {
 		t.Fatalf("%d entries, want 4: %+v", len(list), list)
 	}
-	if got, want := list[3], (ChatEntry{ID: "h1", Role: "user", Text: "mine"}); got != want {
+	if got, want := list[3], (Entry{ID: "h1", Role: "user", Text: "mine"}); got != want {
 		t.Fatalf("last entry %+v, want %+v", got, want)
 	}
 }
@@ -433,7 +438,7 @@ func TestClaudeChatQueuedState(t *testing.T) {
 		}
 		f.append("S1", line+"}\n")
 	}
-	queued := func(list []ChatEntry) []string {
+	queued := func(list []Entry) []string {
 		var out []string
 		for _, e := range list {
 			if e.Queued {
@@ -491,7 +496,7 @@ func TestClaudeChatQueuedState(t *testing.T) {
 	}
 }
 
-// Once the list holds chatMax entries, a new one pushes the oldest out: the
+// Once the list holds Max entries, a new one pushes the oldest out: the
 // length stays the same, and the reader must still say it changed. It did
 // not, and the phone stopped following a long conversation.
 func TestClaudeChatFullStillChanges(t *testing.T) {
@@ -506,7 +511,7 @@ func TestClaudeChatFullStillChanges(t *testing.T) {
 	entriesOf(t, c)
 	f.append("S1", assistantLine("a50", "new"))
 	list, changed := entriesOf(t, c)
-	if !changed || len(list) != chatMax || list[len(list)-1].ID != "a50" {
+	if !changed || len(list) != Max || list[len(list)-1].ID != "a50" {
 		t.Fatalf("changed %v, %d entries, last %+v", changed, len(list), list[len(list)-1])
 	}
 }
@@ -523,7 +528,7 @@ func TestClaudeChatThinkingReply(t *testing.T) {
 			"{\"type\":\"assistant\",\"uuid\":\"a3\",\"isSidechain\":false,\"message\":{\"id\":\"m3\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Le CPU vient du modèle. \",\"signature\":\"c2ln\"}]}}\n"+
 			"{\"type\":\"assistant\",\"uuid\":\"a4\",\"isSidechain\":false,\"message\":{\"id\":\"m3\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{}}]}}\n"))
 
-	want := []ChatEntry{
+	want := []Entry{
 		{ID: "a3", Role: "assistant", Text: "Le CPU vient du modèle."},
 		{ID: "a4", Role: "tool", Text: "Bash"},
 	}
@@ -554,7 +559,7 @@ func TestClaudeChatNamedTranscript(t *testing.T) {
 	if err := os.WriteFile(elsewhere, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	want := []ChatEntry{
+	want := []Entry{
 		{ID: "u1", Role: "user", Text: "go"},
 		{ID: "a1", Role: "assistant", Text: "Let me look."},
 		{ID: "a1#1", Role: "tool", Text: "look"},
@@ -563,8 +568,8 @@ func TestClaudeChatNamedTranscript(t *testing.T) {
 	if !slices.Equal(list, want) {
 		t.Fatalf("entries %+v, want %+v", list, want)
 	}
-	if !HasChat("agentkit") {
-		t.Error("HasChat(agentkit) is false")
+	if !Has("agentkit") {
+		t.Error("Has(agentkit) is false")
 	}
 }
 
@@ -578,7 +583,7 @@ func TestClaudeChatSkipsNoResponse(t *testing.T) {
 		`{"type":"assistant","uuid":"a1","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"No response requested."}]}}`+"\n"+
 			`{"type":"assistant","uuid":"a2","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your 5-hour limit"}]}}`+"\n"+
 			`{"type":"assistant","uuid":"a3","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"No response requested."}]}}`+"\n"))
-	want := []ChatEntry{
+	want := []Entry{
 		{ID: "a2", Role: "assistant", Text: "You've hit your 5-hour limit"},
 		{ID: "a3", Role: "assistant", Text: "No response requested."},
 	}

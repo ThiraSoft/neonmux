@@ -19,6 +19,7 @@ func (s idleSession) Resize(_, _, _, _ int)  {}
 func (s idleSession) Done() <-chan struct{}  { return s.done }
 func (s idleSession) ForegroundName() string { return "" }
 func (s idleSession) ForegroundCwd() string  { return "" }
+func (s idleSession) ForegroundPgid() int    { return 0 }
 func (s idleSession) Cwd() string            { return "" }
 func (s idleSession) Close()                 {}
 func (s idleSession) Detach()                {}

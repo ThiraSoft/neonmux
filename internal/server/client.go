@@ -566,6 +566,15 @@ func (r *Remote) ForegroundName() string {
 	return ""
 }
 
+// ForegroundPgid returns the process group in the foreground of the
+// terminal, as the daemon last reported it, 0 if unknown.
+func (r *Remote) ForegroundPgid() int {
+	if m := r.meta.Load(); m != nil {
+		return m.FgPgid
+	}
+	return 0
+}
+
 // ForegroundCwd returns the directory of the foreground program.
 func (r *Remote) ForegroundCwd() string {
 	if m := r.meta.Load(); m != nil {

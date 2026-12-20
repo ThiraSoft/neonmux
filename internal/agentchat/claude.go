@@ -1,4 +1,4 @@
-package remote
+package agentchat
 
 import (
 	"encoding/json"
@@ -88,14 +88,14 @@ type queuedItem struct {
 // newClaudeChat returns the reader of the Claude Code process pid, whose
 // config directory is home (~/.claude in production). It reads nothing yet:
 // the files may not be there when the process starts.
-func newClaudeChat(home string, pid int) ChatSource {
+func newClaudeChat(home string, pid int) Source {
 	return &claudeChat{home: home, pid: pid}
 }
 
 // Entries returns the last entries of the session the process runs now. The
 // session file is read again every call: Claude Code writes a new one when
 // the conversation is cleared or resumed, and then the transcript changes.
-func (c *claudeChat) Entries() ([]ChatEntry, bool, error) {
+func (c *claudeChat) Entries() ([]Entry, bool, error) {
 	s, err := c.currentSession()
 	if err != nil {
 		return nil, false, err
@@ -195,7 +195,7 @@ func (c *claudeChat) parseLine(line []byte) bool {
 			if shown, changed := c.takeDelivery(l.Attachment.Prompt); shown {
 				return changed // already shown by the enqueue
 			}
-			c.add(ChatEntry{ID: l.UUID, Role: "user", Text: clipChatText(l.Attachment.Prompt)})
+			c.add(Entry{ID: l.UUID, Role: "user", Text: Clip(l.Attachment.Prompt)})
 			return true
 		}
 		return false
@@ -235,7 +235,7 @@ func (c *claudeChat) parseLine(line []byte) bool {
 			if l.Message.Model == "<synthetic>" && strings.TrimSpace(b.Text) == "No response requested." {
 				continue // written by Claude Code on taking up a cut turn
 			}
-			c.add(ChatEntry{ID: blockID(l.UUID, blockIdx), Role: l.Type, Text: clipChatText(b.Text)})
+			c.add(Entry{ID: blockID(l.UUID, blockIdx), Role: l.Type, Text: Clip(b.Text)})
 			blockIdx++
 		case "thinking":
 			// Claude Code writes the thinking it did empty, its signature
@@ -246,16 +246,16 @@ func (c *claudeChat) parseLine(line []byte) bool {
 			if l.Type != "assistant" || t == "" {
 				continue
 			}
-			c.add(ChatEntry{ID: blockID(l.UUID, blockIdx), Role: "assistant", Text: clipChatText(t)})
+			c.add(Entry{ID: blockID(l.UUID, blockIdx), Role: "assistant", Text: Clip(t)})
 			blockIdx++
 		case "tool_use":
-			c.add(ChatEntry{ID: blockID(l.UUID, blockIdx), Role: "tool", Text: b.Name})
+			c.add(Entry{ID: blockID(l.UUID, blockIdx), Role: "tool", Text: b.Name})
 			blockIdx++
 		default:
 			// tool_result and anything else stay out.
 		}
 	}
-	// Not the length: at chatMax, an entry in pushes one out.
+	// Not the length: at Max, an entry in pushes one out.
 	return blockIdx > 0
 }
 
@@ -276,7 +276,7 @@ func (c *claudeChat) queueOp(l claudeLine) bool {
 		}
 		id := "queued-" + l.Timestamp
 		c.queue = append(c.queue, queuedItem{text: text, id: id})
-		c.add(ChatEntry{ID: id, Role: "user", Text: clipChatText(text), Queued: true})
+		c.add(Entry{ID: id, Role: "user", Text: Clip(text), Queued: true})
 		return true
 	case "dequeue":
 		if len(c.queue) == 0 {
@@ -352,7 +352,7 @@ func blockID(uuid string, idx int) string {
 	return fmt.Sprintf("%s#%d", uuid, idx)
 }
 
-// add keeps e as the last entry, at most chatMax of them: the phone shows the
+// add keeps e as the last entry, at most Max of them: the phone shows the
 // end of the conversation, and the beginning is long gone from its screen.
 // isClaudeCommand reports whether s is a command Claude Code wrote in place
 // of the user's message (<command-name>, <local-command-...>), which the
@@ -361,13 +361,13 @@ func isClaudeCommand(s string) bool {
 	return strings.HasPrefix(s, "<command-") || strings.HasPrefix(s, "<local-command")
 }
 
-// clipChatText cuts s to at most chatTextMax bytes on a rune boundary: the
+// Clip cuts s to at most 64 KiB on a rune boundary: the
 // phone shows it as markdown and must not get half a character.
-func clipChatText(s string) string {
-	if len(s) <= chatTextMax {
+func Clip(s string) string {
+	if len(s) <= textMax {
 		return s
 	}
-	i := chatTextMax
+	i := textMax
 	for i > 0 && !utf8.RuneStart(s[i]) {
 		i--
 	}

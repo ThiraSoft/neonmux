@@ -1,15 +1,23 @@
 package remote
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/ThiraSoft/neonmux/internal/voice"
+
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
 	"github.com/ThiraSoft/neonmux/vt"
 )
 
 func TestCodexReaderAndVoice(t *testing.T) {
-	if !HasChat("codex") {
+	if !agentchat.Has("codex") {
 		t.Fatal("missing Codex reader")
 	}
 	dir := t.TempDir()
@@ -37,7 +45,6 @@ func TestCodexReaderAndVoice(t *testing.T) {
 {"type":"event_msg","payload":{"type":"agent_message","message":"**Bonjour**"}}
 `
 	write(path, history)
-	t.Setenv("CODEX_HOME", dir)
 	h := newFakeHost()
 	h.fg = map[string]string{"p": "codex"}
 	h.pids = map[string]int{"p": 42}
@@ -46,19 +53,25 @@ func TestCodexReaderAndVoice(t *testing.T) {
 	setTitle := func(name string) { _, _ = term.Write([]byte("\x1b]2;" + name + " | project\x07")) }
 	setTitle("Lecture")
 	r, client := startAuthed(t, h)
+	r.chatDirs.Codex = dir
 	client.writeMsg(t, wReading, ReadingMsg{Pane: "p", On: true})
 	if m := readChat(t, client); len(m.Entries) != 2 || m.Error != "" {
 		t.Fatal(m)
 	}
-	c := r.chatSource("codex", 42, "p").(*codexChat)
+	c := r.chatSource("codex", 42, "p")
 	list, changed := entriesOf(t, c)
 	if !changed || len(list) != 2 || list[0].Role != "user" || list[1].Text != "**Bonjour**" {
 		t.Fatal(list)
 	}
-	g := newFollowRig(t)
-	g.f.deps.host = h
-	g.f.chat = c
-	g.f.poll()
+	out := newSayOut()
+	f := voice.NewFollower(voice.Deps{
+		Host:   h,
+		Open:   func(string, int) agentchat.Source { return c },
+		Speech: &recordSpeech{},
+	}, "p")
+	defer f.Close()
+	f.Attach(out)
+	f.Poll()
 	history += `{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"private"}}
 {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution"}}}
 {"type":"response_item","payload":{"type":"custom_tool_call_output","output":"private"}}
@@ -66,7 +79,7 @@ func TestCodexReaderAndVoice(t *testing.T) {
 {"type":"response_item","payload":{"type":"web_search_call","action":{"query":"private"}}}
 `
 	write(path, history)
-	g.f.poll()
+	f.Poll()
 	m := readChat(t, client)
 	if len(m.Entries) != 5 {
 		t.Fatal(m)
@@ -82,19 +95,67 @@ func TestCodexReaderAndVoice(t *testing.T) {
 		t.Fatal("partial line delivered")
 	}
 	write(path, history+reply+"\n")
-	g.f.poll()
-	if got := g.out.wait(t, 2); got[0] != "Avant." || got[1] != "Après." {
+	f.Poll()
+	if got := out.wait(t, 2); got[0] != "Avant." || got[1] != "Après." {
 		t.Fatal(got)
 	}
 	write(filepath.Join(day, "rollout-date-"+second+".jsonl"), history)
 	setTitle("Audio")
-	g.f.poll()
-	g.out.quiet(t, 2)
-	if c.thread != second {
+	f.Poll()
+	out.quiet(t, 2)
+	if agentchat.Thread(c) != second {
 		t.Fatal("did not switch")
 	}
 	write(index, names+`{"id":"`+first+`","thread_name":"Audio"}`)
 	if _, _, err := c.Entries(); err == nil {
 		t.Fatal("ambiguous title accepted")
+	}
+}
+
+// sayOut records the sentences a follower says.
+type sayOut struct {
+	mu   sync.Mutex
+	said []string
+	cur  []byte
+}
+
+func newSayOut() *sayOut { return &sayOut{} }
+
+func (o *sayOut) Audio(_ context.Context, a voice.Audio) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.cur = append(o.cur, a.Data...)
+	if a.End {
+		o.said = append(o.said, strings.TrimPrefix(string(o.cur), "pcm:"))
+		o.cur = nil
+	}
+	return nil
+}
+func (o *sayOut) Stop(uint32) error { return nil }
+func (o *sayOut) Down() error       { return nil }
+
+// wait returns the sentences said once n of them are, or fails.
+func (o *sayOut) wait(t *testing.T, n int) []string {
+	t.Helper()
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		o.mu.Lock()
+		if len(o.said) >= n {
+			defer o.mu.Unlock()
+			return slices.Clone(o.said)
+		}
+		o.mu.Unlock()
+	}
+	t.Fatalf("%d sentences said, want %d", len(o.said), n)
+	return nil
+}
+
+// quiet checks that nothing more than n sentences gets said.
+func (o *sayOut) quiet(t *testing.T, n int) {
+	t.Helper()
+	time.Sleep(50 * time.Millisecond)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.said) != n {
+		t.Fatalf("said %q, want %d sentences", o.said, n)
 	}
 }

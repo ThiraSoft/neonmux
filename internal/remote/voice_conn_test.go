@@ -54,6 +54,44 @@ func TestVoiceFramesRoundTrip(t *testing.T) {
 	}
 }
 
+// fakeSpeech says "pcm:"+text, unless the test makes it wait.
+type fakeSpeech struct {
+	mu    sync.Mutex
+	hold  chan struct{} // when set, the next call waits for it to close
+	asked []string
+}
+
+func (s *fakeSpeech) Speak(ctx context.Context, text string, chunk func([]byte, int) error) (int, error) {
+	s.mu.Lock()
+	s.asked = append(s.asked, text)
+	hold := s.hold
+	s.hold = nil
+	s.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+	return 24000, chunk([]byte("pcm:"+text), 24000)
+}
+
+// waitAsked waits for the voice service to be asked n sentences.
+func waitAsked(t *testing.T, s *fakeSpeech, n int) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		s.mu.Lock()
+		k := len(s.asked)
+		s.mu.Unlock()
+		if k >= n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("voice service not asked %d times", n)
+}
+
 // recordSpeech is a voice service that says "pcm:"+text and hears heard.
 type recordSpeech struct {
 	fakeSpeech
@@ -67,11 +105,9 @@ type recordSpeech struct {
 	warm    atomic.Int32 // warm-ups of the model (not counted in got)
 }
 
+func (s *recordSpeech) Warm(context.Context) { s.warm.Add(1) }
+
 func (s *recordSpeech) Transcribe(_ context.Context, wav []byte) (string, error) {
-	if bytes.Equal(wav, warmWAV) {
-		s.warm.Add(1)
-		return "", nil
-	}
 	s.mu2.Lock()
 	s.got = append(s.got, wav)
 	s.mu2.Unlock()
@@ -101,7 +137,7 @@ func newVoiceRig(t *testing.T) *voiceRig {
 	h.terms["k1"] = vt.New(20, 3, 100)
 	h.sessions = []SessionInfo{{Key: "k1", Name: "k1"}}
 	r, _ := setupTestRemote(t, h)
-	r.chatHome = f.home
+	r.chatDirs.Claude = f.home
 	r.voice = newVoiceRegistry(time.Now)
 	r.voiceEvery = 20 * time.Millisecond
 	svc := &recordSpeech{heard: "bonjour", calls: make(chan struct{}, 10)}
@@ -338,13 +374,13 @@ func TestVoiceSurvivesReconnect(t *testing.T) {
 	// The follower notes the phone left before the message comes.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		f := g.r.follower("dev-voice")
-		if f == nil {
+		if g.r.follower("dev-voice") == nil {
 			t.Fatal("follower gone")
 		}
-		f.mu.Lock()
-		away := f.out == nil
-		f.mu.Unlock()
+		g.r.voice.mu.Lock()
+		d := g.r.voice.devices["dev-voice"]
+		away := d != nil && !d.lostAt.IsZero()
+		g.r.voice.mu.Unlock()
 		if away {
 			break
 		}
@@ -409,11 +445,6 @@ func TestVoiceStop(t *testing.T) {
 	c := g.connect(t)
 	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
 	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", Stop: true})
+	// The follower hushed: it is what sends the stop.
 	readUntil(t, c, wVoiceStop, wError)
-	f := g.r.follower("dev-voice")
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !f.hushed {
-		t.Fatal("stop did not hush the follower")
-	}
 }

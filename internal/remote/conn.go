@@ -17,7 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
 	"github.com/ThiraSoft/neonmux/internal/keys"
+	"github.com/ThiraSoft/neonmux/internal/voice"
 	"github.com/ThiraSoft/neonmux/vt"
 )
 
@@ -28,11 +30,8 @@ type Remote struct {
 	name    string
 	host    Host
 
-	// chatHome is the Claude config directory (~/.claude), agentkitHome
-	// agentkit's (~/.agentkit): where the conversation of a pane's agent is
-	// read from.
-	chatHome     string
-	agentkitHome string
+	// chatDirs are where the conversation of a pane's agent is read from.
+	chatDirs agentchat.Dirs
 
 	pairMu      sync.Mutex
 	pairing     *Pairing
@@ -49,13 +48,13 @@ type Remote struct {
 	newTerms    newTerms      // terminals opened by phones (NewTerm), per device
 
 	// voice is the car mode state, by device (voice.go); followers are the
-	// phones in car mode, by device (voicefollow.go), voiceSvc the voice
+	// phones in car mode, by device (internal/voice), voiceSvc the voice
 	// service (nil: none configured).
 	voice      *voiceRegistry
 	voiceMu    sync.Mutex
-	followers  map[string]*voiceFollower
-	voiceSvc   voiceService
-	voiceEvery time.Duration // poll of a follower, voicePoll when zero
+	followers  map[string]*voice.Follower
+	voiceSvc   voice.Service
+	voiceEvery time.Duration // poll of a follower, voice.PollEvery when zero
 
 	push       *pushStore
 	pushClient *http.Client
@@ -206,14 +205,12 @@ const enterGap = 150 * time.Millisecond
 // encodeText is what a text from the phone sends to the terminal. It may be
 // a paste from anywhere: no escape sequence goes through, the phone's keys
 // have their own message (Keys).
-func encodeText(text string, modes vt.Mode) []byte {
+func encodeText(text string, modes vt.Mode, pasteLine bool) []byte {
 	payload := keys.StripEscapes(text)
-	if strings.Contains(payload, "\n") {
-		if modes&vt.ModeBracketedPaste != 0 {
-			payload = "\x1b[200~" + payload + "\x1b[201~"
-		} else {
-			payload = strings.ReplaceAll(payload, "\n", "\r")
-		}
+	if modes&vt.ModeBracketedPaste == 0 {
+		payload = strings.ReplaceAll(payload, "\n", "\r")
+	} else if payload != "" && (pasteLine || strings.Contains(payload, "\n")) {
+		payload = "\x1b[200~" + payload + "\x1b[201~"
 	}
 	return []byte(payload)
 }
@@ -735,7 +732,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 	// channel, which never fires in the select below.
 	const chatPoll = time.Second
 	var (
-		chat       ChatSource
+		chat       agentchat.Source
 		chatPane   string
 		chatPid    int // the agent's process the reader follows
 		chatTicker *time.Ticker
@@ -758,16 +755,16 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 
 	// sendChatTo writes one Chat of pane, dropping its oldest entries until
 	// the payload fits in a frame. Entries is never null on the wire.
-	sendChatTo := func(pane string, entries []ChatEntry, errText string) {
+	sendChatTo := func(pane string, entries []agentchat.Entry, errText string) {
 		m := fitChat(ChatMsg{Pane: pane, Entries: entries, Error: errText})
 		if m.Entries == nil {
-			m.Entries = []ChatEntry{}
+			m.Entries = []agentchat.Entry{}
 		}
 		_ = writeFrame(rw, wChat, m)
 	}
 
 	// sendChat writes the entries of the pane being read.
-	sendChat := func(entries []ChatEntry, errText string) {
+	sendChat := func(entries []agentchat.Entry, errText string) {
 		sendChatTo(chatPane, entries, errText)
 	}
 
@@ -1077,7 +1074,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 			// The agent left the pane (it quit, or another program took
 			// it): there is nothing more to read, and no one asks again.
 			name := r.host.Foreground(chatPane)
-			if !HasChat(name) {
+			if !agentchat.Has(name) {
 				stopChat()
 				sendChat(nil, "the agent left this pane")
 				continue
@@ -1383,7 +1380,11 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				if watchedKey != "" {
 					t := r.host.Terminal(watchedKey)
 					if t != nil {
-						b := encodeText(tm.Text, t.Modes())
+						// Codex can mistake Enter for part of a burst of
+						// keystrokes. End the paste explicitly even on one line.
+						modes := t.Modes()
+						pasteLine := tm.Enter && modes&vt.ModeBracketedPaste != 0 && r.host.Foreground(watchedKey) == "codex"
+						b := encodeText(tm.Text, modes, pasteLine)
 						if scrollOffset != 0 {
 							scrollOffset = 0
 							fullFrame = true
@@ -1493,11 +1494,11 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				switch {
 				case vm.Skip:
 					if f := r.follower(authedDeviceID); f != nil {
-						f.skip()
+						f.Skip()
 					}
 				case vm.Stop:
 					if f := r.follower(authedDeviceID); f != nil {
-						f.hush()
+						f.Hush()
 					}
 				case vm.On:
 					r.voiceOn(authedDeviceID, vm.Pane, phoneVoice)
@@ -1522,7 +1523,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					}
 					rec.drop() // a new recording replaces one never finished
 					rec = &recording{id: rm.ID, isLive: rm.Live}
-					f.hush() // the phone stopped playing to listen: the rest is not wanted
+					f.Hush() // the phone stopped playing to listen: the rest is not wanted
 					if rm.Live && r.voiceSvc != nil {
 						// The words understood so far go to the phone as
 						// they come; partial never runs after Abort or
@@ -1560,7 +1561,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "empty"})
 					continue
 				}
-				svc, pane := r.voiceSvc, f.pane
+				svc, pane := r.voiceSvc, f.Pane()
 				if svc == nil {
 					_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "down"})
 					continue
@@ -1585,10 +1586,10 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 							// The live route failed (an older gladyss, one
 							// busy, a cut): the whole recording goes the
 							// usual way.
-							text, err = svc.Transcribe(ctx, pcmWAV(done.data, liveRate))
+							text, err = svc.Transcribe(ctx, voice.PCMWAV(done.data, liveRate))
 						}
 					case done.isLive:
-						text, err = svc.Transcribe(ctx, pcmWAV(done.data, liveRate))
+						text, err = svc.Transcribe(ctx, voice.PCMWAV(done.data, liveRate))
 					default:
 						text, err = svc.Transcribe(ctx, done.data)
 					}
@@ -1609,7 +1610,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				}
 				pane := rm.Pane
 				name := r.host.Foreground(pane)
-				if !HasChat(name) {
+				if !agentchat.Has(name) {
 					// Nothing to follow: say so once, and stay off.
 					sendChatTo(pane, nil, "no readable chat in this pane")
 					continue
@@ -1640,7 +1641,7 @@ func fitChat(m ChatMsg) ChatMsg {
 		m.Entries = m.Entries[1:]
 	}
 	if len(chatJSON(m)) > limit {
-		m.Error = clipChatText(m.Error)
+		m.Error = agentchat.Clip(m.Error)
 		if len(chatJSON(m)) > limit {
 			m.Error = ""
 		}

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThiraSoft/neonmux/internal/voice"
+
 	"github.com/ThiraSoft/neonmux/internal/theme"
 )
 
@@ -63,11 +65,18 @@ type Config struct {
 	AgentFlashDuration float64 `json:"agent_flash_duration"` // each flash, in seconds (0.1 to 5)
 
 	// Remote control from the phone (internal/remote), read by the daemon.
-	Remote         bool    `json:"remote"`           // enabled at daemon start
-	RemoteIdleOff  IdleOff `json:"remote_idle_off"`  // minutes without a phone before it turns off (0: never)
-	RemotePort     int     `json:"remote_port"`      // UDP, WebTransport
-	RemotePagePort int     `json:"remote_page_port"` // 127.0.0.1, the page tailscale serve publishes
-	VoiceURL       string  `json:"voice_url"`        // the voice service (gladyss) of the car mode
+	Remote         bool           `json:"remote"`           // enabled at daemon start
+	RemoteIdleOff  IdleOff        `json:"remote_idle_off"`  // minutes without a phone before it turns off (0: never)
+	RemotePort     int            `json:"remote_port"`      // UDP, WebTransport
+	RemotePagePort int            `json:"remote_page_port"` // 127.0.0.1, the page tailscale serve publishes
+	VoiceURL       string         `json:"voice_url"`        // the voice service (car mode, pane TTS)
+	VoiceProvider  string         `json:"voice_provider"`   // voice.Gladyss or voice.OpenAI
+	VoiceAPIKeyEnv string         `json:"voice_api_key_env"`
+	VoiceModel     string         `json:"voice_model"`
+	VoiceName      string         `json:"voice_name"`
+	VoiceSTTModel  string         `json:"voice_stt_model"`
+	VoiceOptions   map[string]any `json:"voice_options"`
+	VoiceTimeout   float64        `json:"voice_timeout"` // seconds, 0 for the default
 }
 
 // DefaultConfig returns the default settings.
@@ -111,6 +120,8 @@ func DefaultConfig() Config {
 		RemotePort:     8007,
 		RemotePagePort: 8006,
 		VoiceURL:       "http://127.0.0.1:8420",
+		VoiceProvider:  voice.Gladyss,
+		VoiceOptions:   map[string]any{},
 	}
 }
 
@@ -264,6 +275,14 @@ func (c *Config) checkRemote(warn string) string {
 		warn = joinWarn(warn, fmt.Sprintf("voice_url %q invalid, %s used", c.VoiceURL, def.VoiceURL))
 		c.VoiceURL = def.VoiceURL
 	}
+	if c.VoiceProvider != voice.Gladyss && c.VoiceProvider != voice.OpenAI {
+		warn = joinWarn(warn, fmt.Sprintf("voice_provider %q unknown (%s or %s), %s used", c.VoiceProvider, voice.Gladyss, voice.OpenAI, def.VoiceProvider))
+		c.VoiceProvider = def.VoiceProvider
+	}
+	if c.VoiceTimeout < 0 {
+		warn = joinWarn(warn, "voice_timeout negative, the default used")
+		c.VoiceTimeout = 0
+	}
 	if c.RemotePagePort <= 0 || c.RemotePagePort > 65535 {
 		warn = joinWarn(warn, fmt.Sprintf("remote_page_port %d invalid, %d used", c.RemotePagePort, def.RemotePagePort))
 		c.RemotePagePort = def.RemotePagePort
@@ -278,6 +297,24 @@ func (c Config) RemoteIdle() time.Duration {
 		return DefaultConfig().RemoteIdleOff.D
 	}
 	return c.RemoteIdleOff.D
+}
+
+// Voice returns the voice service the settings describe. The API key is
+// read from the environment variable voice_api_key_env names.
+func (c Config) Voice() voice.Config {
+	v := voice.Config{
+		Provider: c.VoiceProvider,
+		URL:      c.VoiceURL,
+		Model:    c.VoiceModel,
+		Voice:    c.VoiceName,
+		STTModel: c.VoiceSTTModel,
+		Options:  c.VoiceOptions,
+		Timeout:  time.Duration(c.VoiceTimeout * float64(time.Second)),
+	}
+	if c.VoiceAPIKeyEnv != "" {
+		v.APIKey = os.Getenv(c.VoiceAPIKeyEnv)
+	}
+	return v
 }
 
 func joinWarn(warn, more string) string {

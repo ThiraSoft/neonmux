@@ -1,21 +1,31 @@
-package remote
+package voice
 
 import (
 	"context"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
 )
 
-// fakeChat is a ChatSource whose entries the test sets.
+// fakeClock is a time the test moves by hand.
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) now() time.Time      { return c.t }
+func (c *fakeClock) add(d time.Duration) { c.t = c.t.Add(d) }
+func newFakeClock() *fakeClock           { return &fakeClock{t: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)} }
+
+// fakeChat is a agentchat.Source whose entries the test sets.
 type fakeChat struct {
 	mu   sync.Mutex
-	list []ChatEntry
+	list []agentchat.Entry
 }
 
-func (c *fakeChat) Entries() ([]ChatEntry, bool, error) {
+func (c *fakeChat) Entries() ([]agentchat.Entry, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.list), true, nil
@@ -24,16 +34,16 @@ func (c *fakeChat) Entries() ([]ChatEntry, bool, error) {
 func (c *fakeChat) add(id, role, text string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.list = append(c.list, ChatEntry{ID: id, Role: role, Text: text})
+	c.list = append(c.list, agentchat.Entry{ID: id, Role: role, Text: text})
 }
 
 // fakeVoiceHost has the panes and the agents of the test.
 type fakeVoiceHost struct {
 	mu       sync.Mutex
-	sessions []SessionInfo
+	sessions []Pane
 }
 
-func (h *fakeVoiceHost) Sessions() []SessionInfo {
+func (h *fakeVoiceHost) panes() []Pane {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := slices.Clone(h.sessions)
@@ -54,11 +64,11 @@ func (h *fakeVoiceHost) agent(key, state, kind string, since time.Time) {
 	defer h.mu.Unlock()
 	for i := range h.sessions {
 		if h.sessions[i].Key == key {
-			h.sessions[i].Agent = &AgentInfo{State: state, Kind: kind, Since: since}
+			h.sessions[i].Agent = &Agent{State: state, Kind: kind, Since: since}
 			return
 		}
 	}
-	h.sessions = append(h.sessions, SessionInfo{Key: key, Name: key, Agent: &AgentInfo{State: state, Kind: kind, Since: since}})
+	h.sessions = append(h.sessions, Pane{Key: key, Name: key, Agent: &Agent{State: state, Kind: kind, Since: since}})
 }
 
 // fakeSpeech says "pcm:"+text, unless the test makes it fail or wait.
@@ -87,7 +97,7 @@ func (s *fakeSpeech) Speak(ctx context.Context, text string, chunk func([]byte, 
 		}
 	}
 	if fail {
-		return 0, errVoiceDown
+		return 0, ErrDown
 	}
 	return 24000, chunk([]byte("pcm:"+text), 24000)
 }
@@ -107,7 +117,7 @@ type fakeOut struct {
 
 func newFakeOut() *fakeOut { return &fakeOut{ch: make(chan struct{}, 100)} }
 
-func (o *fakeOut) audio(m AudioMsg) error {
+func (o *fakeOut) Audio(_ context.Context, m Audio) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.cur = append(o.cur, m.Data...)
@@ -119,19 +129,19 @@ func (o *fakeOut) audio(m AudioMsg) error {
 	return nil
 }
 
-func (o *fakeOut) stop(m VoiceStopMsg) error {
+func (o *fakeOut) Stop(seq uint32) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.stops++
-	o.stopAt = append(o.stopAt, m.Seq)
+	o.stopAt = append(o.stopAt, seq)
 	o.cur = nil
 	return nil
 }
 
-func (o *fakeOut) status(m VoiceStatusMsg) error {
+func (o *fakeOut) Down() error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.states = append(o.states, m.Kind)
+	o.states = append(o.states, "down")
 	return nil
 }
 
@@ -171,62 +181,62 @@ func (o *fakeOut) quiet(t *testing.T, n int) {
 
 type followRig struct {
 	clock *fakeClock
-	reg   *voiceRegistry
+	armed atomic.Bool // the next user message asks for a spoken answer
 	host  *fakeVoiceHost
 	chat  *fakeChat
 	svc   *fakeSpeech
 	out   *fakeOut
-	f     *voiceFollower
+	f     *Follower
 }
 
 // newFollowRig follows pane "p" for device "d1", attached to a fake phone,
 // with the given entries already in the transcript.
-func newFollowRig(t *testing.T, entries ...ChatEntry) *followRig {
+func newFollowRig(t *testing.T, entries ...agentchat.Entry) *followRig {
 	t.Helper()
 	g := &followRig{
 		clock: newFakeClock(),
-		host:  &fakeVoiceHost{sessions: []SessionInfo{{Key: "p", Name: "neonmux"}}},
+		host:  &fakeVoiceHost{sessions: []Pane{{Key: "p", Name: "neonmux"}}},
 		chat:  &fakeChat{list: entries},
 		svc:   &fakeSpeech{},
 		out:   newFakeOut(),
 	}
-	g.reg = newVoiceRegistry(g.clock.now)
-	g.reg.set("d1", "p", true)
-	g.f = newVoiceFollower(voiceFollowerDeps{
-		reg:    g.reg,
-		host:   g.host,
-		source: func(string, int) ChatSource { return g.chat },
-		svc:    g.svc,
-		now:    g.clock.now,
-	}, "d1", "p")
-	t.Cleanup(g.f.close)
-	g.f.attach(g.out)
-	g.f.poll()
+	g.f = NewFollower(Deps{
+		Host:   g.host,
+		Open:   func(string, int) agentchat.Source { return g.chat },
+		Speech: g.svc,
+		Panes:  g.host.panes,
+		Turn:   func(string) bool { return g.armed.Swap(false) },
+		Grace:  5 * time.Minute,
+		Now:    g.clock.now,
+	}, "p")
+	t.Cleanup(g.f.Close)
+	g.f.Attach(g.out)
+	g.f.Poll()
 	return g
 }
 
 func TestFollowSkipsHistory(t *testing.T) {
 	g := newFollowRig(t,
-		ChatEntry{ID: "u0", Role: "user", Text: "Salut."},
-		ChatEntry{ID: "a0", Role: "assistant", Text: "Vieux."},
-		ChatEntry{ID: "a1", Role: "assistant", Text: "Vieux aussi."})
-	g.f.poll()
+		agentchat.Entry{ID: "u0", Role: "user", Text: "Salut."},
+		agentchat.Entry{ID: "a0", Role: "assistant", Text: "Vieux."},
+		agentchat.Entry{ID: "a1", Role: "assistant", Text: "Vieux aussi."})
+	g.f.Poll()
 	g.out.quiet(t, 0)
 	g.chat.add("a2", "assistant", "Neuf. Encore.")
-	g.f.poll()
+	g.f.Poll()
 	if got := g.out.wait(t, 2); !slices.Equal(got, []string{"Neuf.", "Encore."}) {
 		t.Fatalf("said %q", got)
 	}
-	g.f.poll()
+	g.f.Poll()
 	g.out.quiet(t, 2)
 }
 
 func TestFollowFullTurn(t *testing.T) {
 	g := newFollowRig(t)
-	g.reg.arm("p")
+	g.armed.Store(true)
 	g.chat.add("u1", "user", "Question ?")
 	g.chat.add("a1", "assistant", "Dit.\n<!-- details -->\nÉcrit.\n<!-- /details -->\nRedit.")
-	g.f.poll()
+	g.f.Poll()
 	if got := g.out.wait(t, 2); !slices.Equal(got, []string{"Dit.", "Redit."}) {
 		t.Fatalf("said %q", got)
 	}
@@ -236,7 +246,7 @@ func TestFollowFallbackTurn(t *testing.T) {
 	g := newFollowRig(t)
 	g.chat.add("u1", "user", "Question ?")
 	g.chat.add("a1", "assistant", "Dit.\n## T\nÉcrit.")
-	g.f.poll()
+	g.f.Poll()
 	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"Dit."}) {
 		t.Fatalf("said %q", got)
 	}
@@ -246,13 +256,13 @@ func TestFollowFallbackTurn(t *testing.T) {
 // A turn keeps its rule for every assistant entry until the next user entry.
 func TestFollowTurnLasts(t *testing.T) {
 	g := newFollowRig(t)
-	g.reg.arm("p")
+	g.armed.Store(true)
 	g.chat.add("u1", "user", "Q")
 	g.chat.add("a1", "assistant", "Un.")
-	g.f.poll()
+	g.f.Poll()
 	g.out.wait(t, 1)
 	g.chat.add("a2", "assistant", "Deux.\n## T\nTrois.")
-	g.f.poll()
+	g.f.Poll()
 	if got := g.out.wait(t, 4); !slices.Equal(got, []string{"Un.", "Deux.", "T", "Trois."}) {
 		t.Fatalf("said %q", got)
 	}
@@ -262,21 +272,21 @@ func TestFollowAnnounce(t *testing.T) {
 	g := newFollowRig(t)
 	t0 := g.clock.now()
 	g.host.agent("golem", "working", "", t0)
-	g.f.poll()
+	g.f.Poll()
 	g.host.agent("golem", "blocked", "permission", t0)
-	g.f.poll()
+	g.f.Poll()
 	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"golem attend une permission"}) {
 		t.Fatalf("said %q", got)
 	}
 	g.host.agent("p", "done", "", t0) // the followed pane: its own words say it
-	g.f.poll()
+	g.f.Poll()
 	g.out.quiet(t, 1)
 	g.host.agent("golem", "done", "", t0)
-	g.f.poll()
+	g.f.Poll()
 	g.host.agent("golem", "error", "", t0)
-	g.f.poll()
+	g.f.Poll()
 	g.host.agent("golem", "blocked", "question", t0.Add(time.Second))
-	g.f.poll()
+	g.f.Poll()
 	want := []string{"golem attend une permission", "golem a fini", "golem a échoué", "golem a une question"}
 	if got := g.out.wait(t, 4); !slices.Equal(got, want) {
 		t.Fatalf("said %q", got)
@@ -286,14 +296,13 @@ func TestFollowAnnounce(t *testing.T) {
 // What was already waiting when the car mode started is not news.
 func TestFollowAnnounceSkipsStart(t *testing.T) {
 	clock := newFakeClock()
-	host := &fakeVoiceHost{sessions: []SessionInfo{{Key: "golem", Name: "golem", Agent: &AgentInfo{State: "blocked", Kind: "permission", Since: clock.now()}}}}
-	reg := newVoiceRegistry(clock.now)
+	host := &fakeVoiceHost{sessions: []Pane{{Key: "golem", Name: "golem", Agent: &Agent{State: "blocked", Kind: "permission", Since: clock.now()}}}}
 	out := newFakeOut()
-	f := newVoiceFollower(voiceFollowerDeps{reg: reg, host: host, source: func(string, int) ChatSource { return &fakeChat{} }, svc: &fakeSpeech{}, now: clock.now}, "d1", "p")
-	defer f.close()
-	f.attach(out)
-	f.poll()
-	f.poll()
+	f := NewFollower(Deps{Host: host, Panes: host.panes, Open: func(string, int) agentchat.Source { return &fakeChat{} }, Speech: &fakeSpeech{}, Now: clock.now}, "p")
+	defer f.Close()
+	f.Attach(out)
+	f.Poll()
+	f.Poll()
 	out.quiet(t, 0)
 }
 
@@ -305,11 +314,11 @@ func TestAnnouncePhrases(t *testing.T) {
 		"":           "x attend",
 	}
 	for kind, want := range cases {
-		if got := announcement(AgentInfo{State: "working"}, AgentInfo{State: "blocked", Kind: kind}, "x"); got != want {
+		if got := announcement(Agent{State: "working"}, Agent{State: "blocked", Kind: kind}, "x"); got != want {
 			t.Errorf("kind %q: %q, want %q", kind, got, want)
 		}
 	}
-	if got := announcement(AgentInfo{State: "done"}, AgentInfo{State: "done"}, "x"); got != "" {
+	if got := announcement(Agent{State: "done"}, Agent{State: "done"}, "x"); got != "" {
 		t.Errorf("done twice: %q", got)
 	}
 	if got := gapSentence([]string{"a"}); got != "Pendant la coupure, a." {
@@ -324,17 +333,17 @@ func TestFollowAnnounceBetweenSentences(t *testing.T) {
 	g := newFollowRig(t)
 	t0 := g.clock.now()
 	g.host.agent("golem", "working", "", t0)
-	g.f.poll()
+	g.f.Poll()
 	hold := make(chan struct{})
 	g.svc.mu.Lock()
 	g.svc.hold = hold
 	g.svc.mu.Unlock()
 	g.chat.add("a1", "assistant", "Phrase un. Phrase deux.")
-	g.f.poll()
+	g.f.Poll()
 	// The first sentence is being spoken: an agent finishes meanwhile.
 	waitAsked(t, g.svc, 1)
 	g.host.agent("golem", "done", "", t0)
-	g.f.poll()
+	g.f.Poll()
 	close(hold)
 	want := []string{"Phrase un.", "golem a fini", "Phrase deux."}
 	if got := g.out.wait(t, 3); !slices.Equal(got, want) {
@@ -362,18 +371,18 @@ func TestFollowGap(t *testing.T) {
 	t0 := g.clock.now()
 	g.host.agent("golem", "working", "", t0)
 	g.host.agent("neonmux2", "working", "", t0)
-	g.f.poll()
-	g.f.detach()
+	g.f.Poll()
+	g.f.Detach(g.out)
 	g.chat.add("a1", "assistant", "A. B.")
 	g.host.agent("golem", "done", "", t0)
-	g.f.poll()
+	g.f.Poll()
 	g.host.agent("neonmux2", "blocked", "permission", t0)
-	g.f.poll()
+	g.f.Poll()
 	g.out.quiet(t, 0)
 	g.clock.add(4 * time.Minute)
-	g.f.poll()
+	g.f.Poll()
 	out := newFakeOut()
-	g.f.attach(out)
+	g.f.Attach(out)
 	want := []string{"Pendant la coupure, golem a fini et neonmux2 attend une permission.", "A.", "B."}
 	if got := out.wait(t, 3); !slices.Equal(got, want) {
 		t.Fatalf("said %q", got)
@@ -383,22 +392,21 @@ func TestFollowGap(t *testing.T) {
 func TestFollowGapExpires(t *testing.T) {
 	g := newFollowRig(t)
 	closed := make(chan struct{})
-	g.f.deps.onClose = func() { close(closed) }
-	g.f.detach()
+	g.f.deps.OnClose = func() { close(closed) }
+	g.f.Detach(g.out)
 	g.clock.add(4 * time.Minute)
-	g.f.poll()
-	if !g.reg.active("p") {
-		t.Fatal("dropped within the grace")
+	g.f.Poll()
+	select {
+	case <-closed:
+		t.Fatal("closed within the grace")
+	default:
 	}
 	g.clock.add(61 * time.Second)
-	g.f.poll()
+	g.f.Poll()
 	select {
 	case <-closed:
 	case <-time.After(time.Second):
 		t.Fatal("follower not closed")
-	}
-	if g.reg.active("p") {
-		t.Fatal("flag still on after the grace")
 	}
 }
 
@@ -408,7 +416,7 @@ func TestFollowVoiceDown(t *testing.T) {
 	g.svc.fails = 2
 	g.svc.mu.Unlock()
 	g.chat.add("a1", "assistant", "Un. Deux. Trois.")
-	g.f.poll()
+	g.f.Poll()
 	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"Trois."}) {
 		t.Fatalf("said %q", got)
 	}
@@ -426,9 +434,9 @@ func TestFollowHush(t *testing.T) {
 	g.svc.hold = hold
 	g.svc.mu.Unlock()
 	g.chat.add("a1", "assistant", "Un. Deux. Trois.")
-	g.f.poll()
+	g.f.Poll()
 	waitAsked(t, g.svc, 1)
-	g.f.hush()
+	g.f.Hush()
 	close(hold)
 	g.out.quiet(t, 0)
 	g.out.mu.Lock()
@@ -440,11 +448,11 @@ func TestFollowHush(t *testing.T) {
 	// The rest of that answer is not wanted: silence until the user's next
 	// message, whose answer is said.
 	g.chat.add("a2", "assistant", "Suite.")
-	g.f.poll()
+	g.f.Poll()
 	g.out.quiet(t, 0)
 	g.chat.add("u2", "user", "Autre chose ?")
 	g.chat.add("a3", "assistant", "Après.")
-	g.f.poll()
+	g.f.Poll()
 	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"Après."}) {
 		t.Fatalf("said %q", got)
 	}
@@ -453,11 +461,11 @@ func TestFollowHush(t *testing.T) {
 // The hush holds over several polls of the same answer.
 func TestFollowHushHolds(t *testing.T) {
 	g := newFollowRig(t)
-	g.f.hush()
+	g.f.Hush()
 	g.chat.add("a1", "assistant", "Suite.")
-	g.f.poll()
+	g.f.Poll()
 	g.chat.add("a2", "assistant", "Encore la suite.")
-	g.f.poll()
+	g.f.Poll()
 	g.out.quiet(t, 0)
 }
 
@@ -469,9 +477,9 @@ func TestFollowSkip(t *testing.T) {
 	g.svc.hold = hold
 	g.svc.mu.Unlock()
 	g.chat.add("a1", "assistant", "Long. Suite.")
-	g.f.poll()
+	g.f.Poll()
 	waitAsked(t, g.svc, 1)
-	g.f.skip()
+	g.f.Skip()
 	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"Suite."}) {
 		t.Fatalf("said %q", got)
 	}
@@ -479,12 +487,9 @@ func TestFollowSkip(t *testing.T) {
 
 func TestFollowCloseStops(t *testing.T) {
 	g := newFollowRig(t)
-	g.f.close()
-	if g.reg.active("p") {
-		t.Fatal("flag still on after close")
-	}
+	g.f.Close()
 	g.chat.add("a1", "assistant", "Rien.")
-	g.f.poll()
+	g.f.Poll()
 	g.out.quiet(t, 0)
 }
 
@@ -494,13 +499,53 @@ func TestFollowAnnounceOwnBlocked(t *testing.T) {
 	g := newFollowRig(t)
 	t0 := g.clock.now()
 	g.host.agent("p", "working", "", t0)
-	g.f.poll()
+	g.f.Poll()
 	g.host.agent("p", "blocked", "permission", t0)
-	g.f.poll()
+	g.f.Poll()
 	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"neonmux attend une permission"}) {
 		t.Fatalf("said %q", got)
 	}
 	g.host.agent("p", "done", "", t0)
-	g.f.poll()
+	g.f.Poll()
 	g.out.quiet(t, 1)
+}
+
+// Muted, nothing is queued and what was queued is dropped; unmuted, the
+// follower goes on with the next message only.
+func TestFollowMuted(t *testing.T) {
+	g := newFollowRig(t)
+	g.f.SetMuted(true)
+	g.chat.add("a1", "assistant", "Tu.")
+	g.f.Poll()
+	g.out.quiet(t, 0)
+	g.f.SetMuted(false)
+	g.f.Poll()
+	g.out.quiet(t, 0)
+	g.chat.add("a2", "assistant", "Dit.")
+	g.f.Poll()
+	if got := g.out.wait(t, 1); !slices.Equal(got, []string{"Dit."}) {
+		t.Fatalf("said %q", got)
+	}
+}
+
+// Without Turn, every answer is read whole; without Panes, no agent is
+// announced.
+func TestFollowDesktopDeps(t *testing.T) {
+	host := &fakeVoiceHost{}
+	chat := &fakeChat{}
+	out := newFakeOut()
+	f := NewFollower(Deps{Host: host, Open: func(string, int) agentchat.Source { return chat }, Speech: &fakeSpeech{}}, "p")
+	defer f.Close()
+	f.Attach(out)
+	f.Poll()
+	host.agent("golem", "working", "", time.Now())
+	f.Poll()
+	host.agent("golem", "done", "", time.Now())
+	chat.add("u1", "user", "Q")
+	chat.add("a1", "assistant", "Dit.\n## T\nÉcrit.")
+	f.Poll()
+	if got := out.wait(t, 3); !slices.Equal(got, []string{"Dit.", "T", "Écrit."}) {
+		t.Fatalf("said %q", got)
+	}
+	out.quiet(t, 3)
 }

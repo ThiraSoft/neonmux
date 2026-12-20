@@ -90,7 +90,7 @@ In the reading view, the car button turns the phone into something you can use w
 
 **Claude speaking for the ear.** Read out loud, a reply written for the screen is long and full of paths. `neonmux voice-hook install` adds a hook to Claude Code's `~/.claude/settings.json` (`UserPromptSubmit`, nothing else is touched; `neonmux voice-hook uninstall` removes it). On each message, the hook asks the daemon whether a phone is in car mode on this terminal; only then does Claude get an instruction: say what matters in plain spoken sentences, put what is meant to be read (code, tables, paths, long explanations) in code blocks, tables, or between a `<!-- details -->` line and a `<!-- /details -->` line. The reading view hides those markers. Everywhere else, and outside neonmux, the hook prints nothing. Without the hook, or for a Claude started before it was installed, the car mode reads each message only up to its first code block, table, heading or rule, and the phone reminds you of the command.
 
-**The voice service.** Listening and speaking happen on the machine, not on the phone and not in a cloud: the daemon passes the recording to a local voice service and asks it for speech, and only the audio goes through the remote control's connection. neonmux expects [gladyss](https://github.com/ThiraSoft/gladyss) (French voice, Kyutai models run by golem on the CPU), installed with its `install.sh`. Transcription needs the `stt-1b-en_fr` model, downloaded once and given to gladyss, as its README explains. The address is `voice_url` (below). Without the service, the car mode still keeps the screen on and the text big, and says "Voix indisponible".
+**The voice service.** Listening and speaking happen on the machine, not on the phone and not in a cloud: the daemon passes the recording to a local voice service and asks it for speech, and only the audio goes through the remote control's connection. neonmux expects [gladyss](https://github.com/ThiraSoft/gladyss) by default (French voice, Kyutai models run by golem on the CPU), installed with its `install.sh`; any service with OpenAI's audio routes works too (`voice_provider`, see [configuration.md](configuration.md)), at the cost of the text appearing only once you stop speaking. Transcription needs the `stt-1b-en_fr` model, downloaded once and given to gladyss, as its README explains. The address is `voice_url` (below). Without the service, the car mode still keeps the screen on and the text big, and says "Voix indisponible".
 
 ## Configuration
 
@@ -103,6 +103,7 @@ In `~/.config/neonmux/config.json`:
 | `remote_port` | `8007` | the UDP port of WebTransport |
 | `remote_page_port` | `8006` | the local port of the page, on 127.0.0.1; `tailscale serve` publishes it 1000 above (9006) |
 | `voice_url` | `http://127.0.0.1:8420` | the voice service of the car mode (gladyss) |
+| `voice_provider` and the other `voice_` keys | `gladyss` | another service, a model, a voice: see [configuration.md](configuration.md) |
 
 These keys are read when the daemon starts (`neonmux restart-server` applies a change). With `"remote": true`, you will likely want `"remote_idle_off": 0` too, so the phone always finds the machine. Pairing always stays a gesture in front of the machine.
 

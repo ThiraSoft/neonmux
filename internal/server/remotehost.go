@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
 	"github.com/ThiraSoft/neonmux/internal/remote"
 	"github.com/ThiraSoft/neonmux/internal/theme"
 	"github.com/ThiraSoft/neonmux/vt"
@@ -131,7 +132,7 @@ func (h *remoteHost) Sessions() []remote.SessionInfo {
 		if e.info.Name == "" {
 			e.info.Name = fg
 		}
-		if remote.HasChat(fg) {
+		if agentchat.Has(fg) {
 			e.info.Chat = fg
 		}
 		if ps, ok := se.s.Term.ProgramStatus(); ok {

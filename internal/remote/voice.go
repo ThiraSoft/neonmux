@@ -7,6 +7,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThiraSoft/neonmux/internal/voice"
+
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
 	"github.com/ThiraSoft/neonmux/internal/voicehook"
 )
 
@@ -141,26 +144,32 @@ func (r *Remote) VoiceAsk(pane string) bool {
 // PCM at 16 kHz, and the 44 bytes of the WAV header.
 const maxRecord = 60*16000*2 + 44
 
+// liveRate is the sample rate of the phone's live recordings.
+const liveRate = 24000
+
 // maxLiveRecord is the longest live recording: 60 s of 16-bit mono PCM at
 // liveRate.
 const maxLiveRecord = 60 * liveRate * 2
 
-// warmWAV is a tenth of a second of silence, transcribed when a car mode
-// starts so that gladyss loads its model before the first words.
-var warmWAV = pcmWAV(make([]byte, liveRate/10*2), liveRate)
-
 // warmTimeout bounds the warm-up: loading the model takes a few seconds.
 const warmTimeout = 30 * time.Second
 
-// connVoiceOut is the voiceOut of a phone's connection.
+// connVoiceOut is the voice.Out of a phone's connection.
 type connVoiceOut struct{ w io.Writer }
 
-func (o connVoiceOut) audio(m AudioMsg) error        { return writeFrame(o.w, wAudio, m) }
-func (o connVoiceOut) stop(m VoiceStopMsg) error     { return writeFrame(o.w, wVoiceStop, m) }
-func (o connVoiceOut) status(m VoiceStatusMsg) error { return writeFrame(o.w, wVoiceStatus, m) }
+func (o connVoiceOut) Audio(_ context.Context, a voice.Audio) error {
+	return writeFrame(o.w, wAudio, AudioMsg{Seq: a.Seq, Rate: a.Rate, Data: a.Data, End: a.End})
+}
+func (o connVoiceOut) Stop(seq uint32) error {
+	return writeFrame(o.w, wVoiceStop, VoiceStopMsg{Seq: seq})
+}
+func (o connVoiceOut) Down() error { return o.status(VoiceStatusMsg{Kind: "down"}) }
+func (o connVoiceOut) status(m VoiceStatusMsg) error {
+	return writeFrame(o.w, wVoiceStatus, m)
+}
 
 // follower returns the car mode follower of device, nil if none.
-func (r *Remote) follower(device string) *voiceFollower {
+func (r *Remote) follower(device string) *voice.Follower {
 	r.voiceMu.Lock()
 	defer r.voiceMu.Unlock()
 	return r.followers[device]
@@ -169,44 +178,44 @@ func (r *Remote) follower(device string) *voiceFollower {
 // voiceOn puts device in car mode on pane, its speech going to out. The
 // follower of a phone coming back on the same pane is kept, with what it
 // gathered meanwhile; another pane replaces it.
-func (r *Remote) voiceOn(device, pane string, out voiceOut) {
+func (r *Remote) voiceOn(device, pane string, out connVoiceOut) {
 	if r.voice == nil {
 		return
 	}
 	r.voiceMu.Lock()
 	f := r.followers[device]
-	if f != nil && f.pane != pane {
+	if f != nil && f.Pane() != pane {
 		r.voiceMu.Unlock()
-		f.close()
+		f.Close()
 		r.voiceMu.Lock()
 		f = r.followers[device]
 	}
 	fresh := f == nil
 	every := r.voiceEvery
 	if every <= 0 {
-		every = voicePoll
+		every = voice.PollEvery
 	}
 	if fresh {
-		svc := r.voiceSvc
-		if svc == nil {
-			svc = noVoice{}
-		}
-		var nf *voiceFollower
-		nf = newVoiceFollower(voiceFollowerDeps{
-			reg:    r.voice,
-			host:   r.host,
-			source: func(name string, pid int) ChatSource { return r.chatSource(name, pid, pane) },
-			svc:    svc,
-			onClose: func() {
+		var nf *voice.Follower
+		nf = voice.NewFollower(voice.Deps{
+			Host:   r.host,
+			Open:   func(name string, pid int) agentchat.Source { return r.chatSource(name, pid, pane) },
+			Speech: r.voiceSvc,
+			Panes:  r.voicePanes,
+			Turn:   func(entryID string) bool { return r.voice.turn(pane, entryID) },
+			Grace:  voiceGrace,
+			Now:    r.voice.now,
+			OnClose: func() {
+				r.voice.set(device, pane, false)
 				r.voiceMu.Lock()
 				if r.followers[device] == nf {
 					delete(r.followers, device)
 				}
 				r.voiceMu.Unlock()
 			},
-		}, device, pane)
+		}, pane)
 		if r.followers == nil {
-			r.followers = map[string]*voiceFollower{}
+			r.followers = map[string]*voice.Follower{}
 		}
 		r.followers[device] = nf
 		f = nf
@@ -214,29 +223,42 @@ func (r *Remote) voiceOn(device, pane string, out voiceOut) {
 	r.voiceMu.Unlock()
 	r.voice.set(device, pane, true)
 	if fresh {
-		f.poll() // the transcript as it is now is history
-		go f.run(every)
-		if svc := r.voiceSvc; svc != nil {
+		f.Poll() // the transcript as it is now is history
+		go f.Run(every)
+		if w, ok := r.voiceSvc.(voice.Warmer); ok {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), warmTimeout)
 				defer cancel()
-				_, _ = svc.Transcribe(ctx, warmWAV)
+				w.Warm(ctx)
 			}()
 		}
 	}
-	f.attach(out)
-	if r.host.Foreground(pane) != "codex" && !voicehook.Installed(filepath.Join(r.chatHome, "settings.json")) {
+	f.Attach(out)
+	if r.host.Foreground(pane) != "codex" && !voicehook.Installed(filepath.Join(r.chatDirs.Claude, "settings.json")) {
 		_ = out.status(VoiceStatusMsg{Kind: "nohook"})
 	}
 	if r.voiceSvc == nil {
-		_ = out.status(VoiceStatusMsg{Kind: "down"})
+		_ = out.Down()
 	}
+}
+
+// voicePanes are the panes whose agents a car mode announces.
+func (r *Remote) voicePanes() []voice.Pane {
+	list := r.host.Sessions()
+	out := make([]voice.Pane, len(list))
+	for i, s := range list {
+		out[i] = voice.Pane{Key: s.Key, Name: s.Name}
+		if a := s.Agent; a != nil {
+			out[i].Agent = &voice.Agent{State: a.State, Kind: a.Kind, Since: a.Since}
+		}
+	}
+	return out
 }
 
 // voiceOff ends device's car mode on pane.
 func (r *Remote) voiceOff(device, pane string) {
-	if f := r.follower(device); f != nil && f.pane == pane {
-		f.close()
+	if f := r.follower(device); f != nil && f.Pane() == pane {
+		f.Close()
 	}
 	if r.voice != nil {
 		r.voice.set(device, pane, false)
@@ -246,18 +268,11 @@ func (r *Remote) voiceOff(device, pane string) {
 // voiceLost notes that device's connection out is gone: its follower keeps
 // gathering for voiceGrace. A follower already given to a newer connection
 // of the device stays with it.
-func (r *Remote) voiceLost(device string, out voiceOut) {
+func (r *Remote) voiceLost(device string, out connVoiceOut) {
 	f := r.follower(device)
-	if f == nil {
+	if f == nil || !f.Detach(out) {
 		return
 	}
-	f.mu.Lock()
-	mine := f.out == out
-	f.mu.Unlock()
-	if !mine {
-		return
-	}
-	f.detach()
 	if r.voice != nil {
 		r.voice.lost(device)
 	}
@@ -273,25 +288,14 @@ func (r *Remote) voiceBack(device string) {
 // closeVoice ends every car mode (remote control turned off).
 func (r *Remote) closeVoice() {
 	r.voiceMu.Lock()
-	list := make([]*voiceFollower, 0, len(r.followers))
+	list := make([]*voice.Follower, 0, len(r.followers))
 	for _, f := range r.followers {
 		list = append(list, f)
 	}
 	r.voiceMu.Unlock()
 	for _, f := range list {
-		f.close()
+		f.Close()
 	}
-}
-
-// noVoice is the voice service when none is configured.
-type noVoice struct{}
-
-func (noVoice) Speak(context.Context, string, func([]byte, int) error) (int, error) {
-	return 0, errVoiceDown
-}
-func (noVoice) Transcribe(context.Context, []byte) (string, error) { return "", errVoiceDown }
-func (noVoice) TranscribeLive(context.Context, int, func(string)) liveTranscription {
-	return noLive{}
 }
 
 // transcribeTimeout bounds the transcription of one recording: up to 60 s
@@ -305,8 +309,8 @@ type recording struct {
 	data    []byte
 	refused bool // too long or out of order: answered "empty" at the end
 
-	isLive bool              // raw PCM at liveRate, sent as the user speaks
-	live   liveTranscription // its transcription on the way, nil if none
+	isLive bool       // raw PCM at liveRate, sent as the user speaks
+	live   voice.Live // its transcription on the way, nil if none
 }
 
 // drop ends the live transcription of the recording, if any.

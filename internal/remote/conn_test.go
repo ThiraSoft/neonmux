@@ -1058,6 +1058,28 @@ func TestTextEncoding(t *testing.T) {
 	if in4 != want4 {
 		t.Fatalf("expected emoji %q, got %q", want4, in4)
 	}
+
+	// Codex must see a complete paste followed by a separate Enter,
+	// even for a single line.
+	_, _ = term.Write([]byte("\x1b[?2004h"))
+	h.mu.Lock()
+	h.fg = map[string]string{"s1": "codex"}
+	h.inputs["s1"] = nil
+	before = h.inputCalls
+	h.mu.Unlock()
+	client.writeMsg(t, wText, TextMsg{Text: "Ça marche ?", Enter: true})
+	waitFor(t, "Codex Enter", time.Second, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.inputCalls-before >= 2
+	})
+	h.mu.Lock()
+	got := string(h.inputs["s1"])
+	writes = h.inputCalls - before
+	h.mu.Unlock()
+	if got != "\x1b[200~Ça marche ?\x1b[201~\r" || writes != 2 {
+		t.Fatalf("Codex received %q in %d writes", got, writes)
+	}
 }
 
 func TestIsValidKeyName(t *testing.T) {
@@ -2315,14 +2337,14 @@ func TestEncodeTextNoEscapes(t *testing.T) {
 		"a\n\x9b201~\nb",
 		"one line \x1b[201~",
 	} {
-		got := string(encodeText(in, vt.ModeBracketedPaste))
+		got := string(encodeText(in, vt.ModeBracketedPaste, false))
 		body := strings.TrimSuffix(strings.TrimPrefix(got, "\x1b[200~"), "\x1b[201~")
 		if strings.ContainsAny(body, "\x1b\u009b") || strings.Contains(body, "\x9b201~") {
 			t.Errorf("encodeText(%q) = %q: escape left in the text", in, got)
 		}
 	}
 	// Ordinary text and UTF-8 holding a 0x9b byte stay as they are.
-	if got := string(encodeText("ě\nb", vt.ModeBracketedPaste)); got != "\x1b[200~ě\nb\x1b[201~" {
+	if got := string(encodeText("ě\nb", vt.ModeBracketedPaste, false)); got != "\x1b[200~ě\nb\x1b[201~" {
 		t.Errorf("got %q", got)
 	}
 }

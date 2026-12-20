@@ -59,6 +59,7 @@ func (b *fakeBackend) ForegroundName() string {
 	return "zsh"
 }
 func (b *fakeBackend) ForegroundCwd() string { return "" }
+func (b *fakeBackend) ForegroundPgid() int   { return 0 }
 func (b *fakeBackend) Cwd() string           { return "/tmp/project" }
 func (b *fakeBackend) Close()                {}
 func (b *fakeBackend) Detach()               {}

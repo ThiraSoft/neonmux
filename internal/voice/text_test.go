@@ -1,4 +1,4 @@
-package remote
+package voice
 
 import (
 	"slices"
@@ -21,8 +21,8 @@ func TestSpokenTextFull(t *testing.T) {
 		{"edges trimmed", "\n\n  Bonjour.  \n\n", "Bonjour."},
 	}
 	for _, c := range cases {
-		if got := spokenText(c.md, true); got != c.want {
-			t.Errorf("%s: spokenText(%q, true) = %q, want %q", c.name, c.md, got, c.want)
+		if got := SpokenText(c.md, true); got != c.want {
+			t.Errorf("%s: SpokenText(%q, true) = %q, want %q", c.name, c.md, got, c.want)
 		}
 	}
 }
@@ -38,8 +38,8 @@ func TestSpokenTextFallback(t *testing.T) {
 		{"inline markdown", "Le **fichier** `main.go`.\n```\nx\n```", "Le fichier main.go."},
 	}
 	for _, c := range cases {
-		if got := spokenText(c.md, false); got != c.want {
-			t.Errorf("%s: spokenText(%q, false) = %q, want %q", c.name, c.md, got, c.want)
+		if got := SpokenText(c.md, false); got != c.want {
+			t.Errorf("%s: SpokenText(%q, false) = %q, want %q", c.name, c.md, got, c.want)
 		}
 	}
 }
@@ -58,8 +58,8 @@ func TestSentences(t *testing.T) {
 		{"", nil},
 	}
 	for _, c := range cases {
-		if got := sentences(c.text); !slices.Equal(got, c.want) {
-			t.Errorf("sentences(%q) = %q, want %q", c.text, got, c.want)
+		if got := Sentences(c.text); !slices.Equal(got, c.want) {
+			t.Errorf("Sentences(%q) = %q, want %q", c.text, got, c.want)
 		}
 	}
 }

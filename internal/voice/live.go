@@ -1,4 +1,4 @@
-package remote
+package voice
 
 import (
 	"bufio"
@@ -16,13 +16,12 @@ import (
 )
 
 const (
-	liveRate      = 24000            // sample rate of live recordings
 	liveFinalWait = 15 * time.Second // how long Finish waits for the final text
 	liveQueueSize = 256              // pieces of PCM a live transcription may fall behind by
 )
 
-// pcmWAV returns the 16-bit mono PCM as a WAV file at rate.
-func pcmWAV(pcm []byte, rate int) []byte {
+// PCMWAV returns the 16-bit mono PCM as a WAV file at rate.
+func PCMWAV(pcm []byte, rate int) []byte {
 	w := make([]byte, 44, 44+len(pcm))
 	copy(w[0:], "RIFF")
 	binary.LittleEndian.PutUint32(w[4:], uint32(36+len(pcm)))
@@ -40,24 +39,80 @@ func pcmWAV(pcm []byte, rate int) []byte {
 	return append(w, pcm...)
 }
 
-// liveTranscription is one transcription fed while the user speaks.
-type liveTranscription interface {
+// Live is one transcription fed while the user speaks.
+type Live interface {
 	Write(pcm []byte)                           // queues; never blocks
 	Finish(ctx context.Context) (string, error) // ends the audio, waits for the final text
 	Abort()                                     // drops it
 }
 
-// noLive is the transcription of noVoice: it has no text.
+// None is the voice service when none is configured: it is always down.
+type None struct{}
+
+func (None) Speak(context.Context, string, func([]byte, int) error) (int, error) {
+	return 0, ErrDown
+}
+func (None) Transcribe(context.Context, []byte) (string, error) { return "", ErrDown }
+func (None) TranscribeLive(context.Context, int, func(string)) Live {
+	return noLive{}
+}
+
+// noLive is the transcription of None: it has no text.
 type noLive struct{}
 
 func (noLive) Write([]byte)                           {}
-func (noLive) Finish(context.Context) (string, error) { return "", errVoiceDown }
+func (noLive) Finish(context.Context) (string, error) { return "", ErrDown }
 func (noLive) Abort()                                 {}
+
+// maxBuffered is the longest recording a buffered live transcription keeps:
+// 60 s at 48 kHz.
+const maxBuffered = 60 * 48000 * 2
+
+// bufferedLive is a live transcription on a service that has none: the PCM
+// is kept, and transcribed whole by Finish. It gives no partial text.
+type bufferedLive struct {
+	g    *httpService
+	rate int
+
+	mu     sync.Mutex
+	pcm    []byte
+	failed bool // too long, or written to after Finish or Abort
+	closed bool
+}
+
+func (l *bufferedLive) Write(pcm []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || len(l.pcm)+len(pcm) > maxBuffered {
+		l.failed, l.pcm = true, nil
+		return
+	}
+	if !l.failed {
+		l.pcm = append(l.pcm, pcm...)
+	}
+}
+
+func (l *bufferedLive) Finish(ctx context.Context) (string, error) {
+	l.mu.Lock()
+	pcm, failed, closed := l.pcm, l.failed, l.closed
+	l.closed, l.pcm = true, nil
+	l.mu.Unlock()
+	if failed || closed {
+		return "", errors.New("voice service: live audio dropped")
+	}
+	return l.g.Transcribe(ctx, PCMWAV(pcm, l.rate))
+}
+
+func (l *bufferedLive) Abort() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed, l.pcm = true, nil
+}
 
 // liveRun is a live transcription on gladyss: the PCM goes up in one
 // full duplex request, and the partial texts come back on its response.
 type liveRun struct {
-	g       *gladyss
+	g       *httpService
 	wait    time.Duration // how long Finish waits for the final text
 	partial func(text string)
 	queue   chan []byte        // PCM waiting to be written to the request body
@@ -76,9 +131,13 @@ type liveRun struct {
 }
 
 // TranscribeLive starts a transcription of the PCM written to it at rate. It
-// returns at once; partial is called with the text so far as the service
-// sends it.
-func (g *gladyss) TranscribeLive(ctx context.Context, rate int, partial func(text string)) liveTranscription {
+// returns at once. On gladyss, partial is called with the text so far as the
+// service sends it; another service transcribes the whole recording once it
+// ends, and partial is not called.
+func (g *httpService) TranscribeLive(ctx context.Context, rate int, partial func(text string)) Live {
+	if g.cfg.Provider != Gladyss {
+		return &bufferedLive{g: g, rate: rate}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
 	l := &liveRun{
@@ -182,23 +241,22 @@ func (l *liveRun) read(ctx context.Context, rate int) {
 
 // stream does the request and reads its NDJSON response until the final line.
 func (l *liveRun) stream(ctx context.Context, rate int) (string, error) {
-	url := l.g.base + "/v1/audio/transcriptions/stream?rate=" + strconv.Itoa(rate)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, l.pr)
+	path := "/v1/audio/transcriptions/stream?rate=" + strconv.Itoa(rate)
+	req, err := l.g.newRequest(ctx, path, l.pr, "application/octet-stream")
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/octet-stream")
 	resp, err := l.g.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", errVoiceDown, err)
+		return "", fmt.Errorf("%w: %v", ErrDown, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return "", voiceStatusError(resp)
+		return "", statusError(resp)
 	}
 
 	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 0, 64*1024), maxVoiceJSON)
+	sc.Buffer(make([]byte, 0, 64*1024), maxJSON)
 	var acc strings.Builder
 	for sc.Scan() {
 		var line struct {
@@ -232,5 +290,22 @@ func (l *liveRun) emit(acc string) {
 	defer l.mu.Unlock()
 	if !l.aborted {
 		l.partial(strings.TrimSpace(acc))
+	}
+}
+
+// Warmer is a Service that can load its models before they are needed, so
+// that the first words are not slow.
+type Warmer interface {
+	Warm(ctx context.Context)
+}
+
+// warmWAV is a tenth of a second of silence.
+var warmWAV = PCMWAV(make([]byte, 24000/10*2), 24000)
+
+// Warm has gladyss load its transcription model, by transcribing silence.
+// Another service is not asked: each request may cost.
+func (g *httpService) Warm(ctx context.Context) {
+	if g.cfg.Provider == Gladyss {
+		_, _ = g.Transcribe(ctx, warmWAV)
 	}
 }

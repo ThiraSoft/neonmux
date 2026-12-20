@@ -6,18 +6,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
 )
 
 // startChatConn gives a connection whose pane k1 runs Claude Code process
 // 4242, and its Claude config directory laid out by newChatFixture. The
-// host is set before the connection starts, chatHome once it did.
+// host is set before the connection starts, chatDirs once it did.
 func startChatConn(t *testing.T, f *chatFixture) (*Remote, *testClient) {
 	t.Helper()
 	h := newFakeHost()
 	h.fg = map[string]string{"k1": "claude"}
 	h.pids = map[string]int{"k1": 4242}
 	r, client := startAuthed(t, h)
-	r.chatHome = f.home
+	r.chatDirs.Claude = f.home
 	return r, client
 }
 
@@ -71,7 +73,7 @@ func TestChatOnSendsEntries(t *testing.T) {
 	if m.Error != "" {
 		t.Errorf("error %q, want none", m.Error)
 	}
-	want := []ChatEntry{
+	want := []agentchat.Entry{
 		{ID: "u3", Role: "user", Text: "hello **there**"},
 		{ID: "a2", Role: "assistant", Text: "# Title\n\nbody"},
 		{ID: "a3", Role: "tool", Text: "Bash"},
@@ -103,7 +105,7 @@ func TestChatFollowsAppend(t *testing.T) {
 	if len(m.Entries) != 4 {
 		t.Fatalf("%d entries after the append, want 4", len(m.Entries))
 	}
-	if last := m.Entries[len(m.Entries)-1]; last != (ChatEntry{ID: "a5", Role: "assistant", Text: "later"}) {
+	if last := m.Entries[len(m.Entries)-1]; last != (agentchat.Entry{ID: "a5", Role: "assistant", Text: "later"}) {
 		t.Errorf("last entry %+v, want the appended one", last)
 	}
 }
@@ -122,7 +124,7 @@ func TestChatNewSession(t *testing.T) {
 	f.write("projects/-x/S2.jsonl", []byte(userLine("n1", "after clear")))
 
 	m := readChat(t, client)
-	want := []ChatEntry{{ID: "n1", Role: "user", Text: "after clear"}}
+	want := []agentchat.Entry{{ID: "n1", Role: "user", Text: "after clear"}}
 	if len(m.Entries) != len(want) || m.Entries[0] != want[0] {
 		t.Fatalf("entries %+v, want %+v", m.Entries, want)
 	}
@@ -153,7 +155,7 @@ func TestChatForegroundGone(t *testing.T) {
 	h.fg = map[string]string{"k1": "claude"}
 	h.pids = map[string]int{"k1": 4242}
 	r, client := startAuthed(t, h)
-	r.chatHome = f.home
+	r.chatDirs.Claude = f.home
 
 	client.writeMsg(t, wReading, ReadingMsg{Pane: "k1", On: true})
 	readChat(t, client)
@@ -180,7 +182,7 @@ func TestChatNotAnAgent(t *testing.T) {
 	h.fg = map[string]string{"k1": "zsh"}
 	h.pids = map[string]int{"k1": 4242}
 	r, client := startAuthed(t, h)
-	r.chatHome = f.home
+	r.chatDirs.Claude = f.home
 
 	client.writeMsg(t, wReading, ReadingMsg{Pane: "k1", On: true})
 	m := readChat(t, client)
@@ -198,9 +200,9 @@ func TestChatNotAnAgent(t *testing.T) {
 func TestChatPayloadCap(t *testing.T) {
 	t.Parallel()
 	text := strings.Repeat("x", 60<<10)
-	in := ChatMsg{Pane: "k1", Entries: make([]ChatEntry, 40)}
+	in := ChatMsg{Pane: "k1", Entries: make([]agentchat.Entry, 40)}
 	for i := range in.Entries {
-		in.Entries[i] = ChatEntry{ID: string(rune('a' + i)), Role: "assistant", Text: text}
+		in.Entries[i] = agentchat.Entry{ID: string(rune('a' + i)), Role: "assistant", Text: text}
 	}
 	last := in.Entries[len(in.Entries)-1]
 

@@ -16,6 +16,9 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
+	"github.com/ThiraSoft/neonmux/internal/voice"
 )
 
 type Config struct {
@@ -25,7 +28,7 @@ type Config struct {
 	PagePort int           // 127.0.0.1, default 8006
 	IdleOff  time.Duration // 0: never
 	Version  string        // neonmux version, served in /version.json
-	VoiceURL string        // the voice service (gladyss), "" for none
+	Voice    voice.Config  // the car mode's voice service, no URL for none
 
 	// Tests only: loopback counts as an eligible address, and the address
 	// lister can be replaced. Nothing outside this package can set them.
@@ -146,18 +149,19 @@ func New(cfg Config, host Host) (*Remote, error) {
 		name:    cfg.Name,
 		host:    host,
 
-		chatHome:     claudeConfigDir(),
-		agentkitHome: agentkitDir(),
-		voice:        newVoiceRegistry(time.Now),
-		push:         loadPushStore(cfg.Dir),
-		pushClient:   &http.Client{Timeout: pushTimeout},
-		pushEvery:    pushInterval,
-		pushHostOK:   applePushHost,
+		chatDirs:   agentchat.DefaultDirs(),
+		voice:      newVoiceRegistry(time.Now),
+		push:       loadPushStore(cfg.Dir),
+		pushClient: &http.Client{Timeout: pushTimeout},
+		pushEvery:  pushInterval,
+		pushHostOK: applePushHost,
 	}
-	if cfg.VoiceURL != "" {
-		// No client timeout: speech streams for as long as a sentence lasts;
-		// each request has its own context.
-		r.voiceSvc = newGladyss(cfg.VoiceURL, &http.Client{})
+	if cfg.Voice.URL != "" {
+		svc, err := voice.New(cfg.Voice)
+		if err != nil {
+			return nil, err
+		}
+		r.voiceSvc = svc
 	}
 	r.cfg = cfg
 	r.limit = newLimiter(time.Now)
@@ -166,25 +170,14 @@ func New(cfg Config, host Host) (*Remote, error) {
 	return r, nil
 }
 
-// claudeConfigDir is where Claude Code keeps its sessions and transcripts:
-// $CLAUDE_CONFIG_DIR when set, else ~/.claude. An empty home (no home
-// directory known) simply reads nothing.
-func claudeConfigDir() string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude")
-}
-
-// agentkitDir is where agentkit keeps its sessions and transcripts, in the
-// same layout as Claude Code: $AGENTKIT_HOME when set, else ~/.agentkit.
-func agentkitDir() string {
-	if dir := os.Getenv("AGENTKIT_HOME"); dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".agentkit")
+// chatSource returns the reader of the agent name running as pid in pane.
+func (r *Remote) chatSource(name string, pid int, pane string) agentchat.Source {
+	return agentchat.Open(name, pid, r.chatDirs, func() string {
+		if t := r.host.Terminal(pane); t != nil {
+			return t.Title()
+		}
+		return ""
+	})
 }
 
 // OnChange registers f, called after every change of State. f runs on the

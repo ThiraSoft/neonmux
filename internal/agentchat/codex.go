@@ -1,4 +1,4 @@
-package remote
+package agentchat
 
 import (
 	"bufio"
@@ -24,19 +24,10 @@ type codexChat struct {
 	thread    string
 }
 
-func newCodexChat(r *Remote, pane string, _ int) ChatSource {
-	home := os.Getenv("CODEX_HOME")
-	if home == "" {
-		if dir, err := os.UserHomeDir(); err == nil {
-			home = filepath.Join(dir, ".codex")
-		}
-	}
-	return &codexChat{home: home, title: func() string {
-		if t := r.host.Terminal(pane); t != nil {
-			return t.Title()
-		}
-		return ""
-	}}
+// newCodexChat returns the reader of a Codex TUI whose terminal title is
+// given by title, in the Codex home home.
+func newCodexChat(home string, title func() string) Source {
+	return &codexChat{home: home, title: title}
 }
 
 var codexID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -88,7 +79,7 @@ func (c *codexChat) resolve() (string, error) {
 	return id, nil
 }
 
-func (c *codexChat) Entries() ([]ChatEntry, bool, error) {
+func (c *codexChat) Entries() ([]Entry, bool, error) {
 	id, err := c.resolve()
 	if err != nil {
 		return nil, false, err
@@ -141,7 +132,7 @@ func (c *codexChat) parseLine(line []byte, offset int64) bool {
 		if strings.TrimSpace(name) == "" {
 			return false
 		}
-		c.add(ChatEntry{ID: fmt.Sprintf("%s:%d", c.thread, offset), Role: "tool", Text: clipChatText(name)})
+		c.add(Entry{ID: fmt.Sprintf("%s:%d", c.thread, offset), Role: "tool", Text: Clip(name)})
 		return true
 	}
 	if event.Type != "event_msg" {
@@ -175,6 +166,6 @@ func (c *codexChat) parseLine(line []byte, offset int64) bool {
 	if strings.TrimSpace(body) == "" {
 		return false
 	}
-	c.add(ChatEntry{ID: fmt.Sprintf("%s:%d", c.thread, offset), Role: role, Text: clipChatText(body)})
+	c.add(Entry{ID: fmt.Sprintf("%s:%d", c.thread, offset), Role: role, Text: Clip(body)})
 	return true
 }

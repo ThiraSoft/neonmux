@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ThiraSoft/neonmux/internal/voice"
 )
 
 // fakeLive is recordSpeech's live transcription: each Write gives a partial
@@ -35,7 +37,7 @@ func (l *fakeLive) Finish(context.Context) (string, error) {
 
 func (l *fakeLive) Abort() { l.s.aborts.Add(1) }
 
-func (s *recordSpeech) TranscribeLive(_ context.Context, rate int, partial func(string)) liveTranscription {
+func (s *recordSpeech) TranscribeLive(_ context.Context, rate int, partial func(string)) voice.Live {
 	if rate != liveRate {
 		panic("live rate " + strconv.Itoa(rate))
 	}
@@ -94,7 +96,7 @@ func TestLiveRecordPartials(t *testing.T) {
 func TestLiveRecordFallsBack(t *testing.T) {
 	t.Parallel()
 	g := newVoiceRig(t)
-	g.svc.liveErr = errVoiceDown
+	g.svc.liveErr = voice.ErrDown
 	c := g.connect(t)
 	c.writeMsg(t, wVoice, VoiceMsg{Pane: "k1", On: true})
 	sendAsync(c,
@@ -106,7 +108,7 @@ func TestLiveRecordFallsBack(t *testing.T) {
 	}
 	g.svc.mu2.Lock()
 	defer g.svc.mu2.Unlock()
-	if len(g.svc.got) != 1 || !bytes.Equal(g.svc.got[0], pcmWAV([]byte("abcdef"), liveRate)) {
+	if len(g.svc.got) != 1 || !bytes.Equal(g.svc.got[0], voice.PCMWAV([]byte("abcdef"), liveRate)) {
 		t.Fatalf("file route got %q", g.svc.got)
 	}
 }

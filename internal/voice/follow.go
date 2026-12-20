@@ -1,4 +1,4 @@
-package remote
+package voice
 
 import (
 	"context"
@@ -6,87 +6,129 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ThiraSoft/neonmux/internal/agentchat"
 )
 
-// voicePoll is how often a follower reads the transcript and the agents: the
-// same pace as the reading view.
-const voicePoll = time.Second
+// PollEvery is how often a follower reads the transcript and the agents: the
+// same pace as the phone's reading view.
+const PollEvery = time.Second
 
-// voiceHost is the part of Host a voice follower reads.
-type voiceHost interface {
-	Sessions() []SessionInfo
-	Foreground(key string) string
-	ForegroundPid(key string) int
+// Host is what a follower reads of the terminals.
+type Host interface {
+	Foreground(pane string) string // the foreground program's name
+	ForegroundPid(pane string) int // its process (group)
 }
 
-// voiceOut is what the phone's connection provides to a follower.
-type voiceOut interface {
-	audio(m AudioMsg) error
-	stop(m VoiceStopMsg) error
-	status(m VoiceStatusMsg) error
+// Agent is the state of the agent of a pane, as its terminal reports it.
+type Agent struct {
+	State string // working, blocked, done, error
+	Kind  string // what a blocked agent waits for: permission, question, auth
+	Since time.Time
 }
 
-// voiceFollowerDeps are the follower's links to the rest of the daemon.
-type voiceFollowerDeps struct {
-	reg     *voiceRegistry
-	host    voiceHost
-	source  func(name string, pid int) ChatSource
-	svc     voiceService
-	now     func() time.Time
-	onClose func() // called once, when the follower closes
+// Pane is a pane whose agent can be announced.
+type Pane struct {
+	Key, Name string
+	Agent     *Agent // nil: no agent
 }
 
-// errVoiceOut marks a failure to reach the phone, not the voice service.
-var errVoiceOut = errors.New("phone gone")
+// Audio is a piece of a spoken sentence. The last one of a sentence has End
+// set and no Data.
+type Audio struct {
+	Seq  uint32 // the sentence, counted from 1
+	Rate int
+	Data []byte // 16-bit mono PCM
+	End  bool
+}
 
-// voiceFollower reads one pane out loud for one phone in car mode: the new
-// assistant messages of its agent, and the other agents that finish or wait.
-// It outlives the phone's connection for voiceGrace: what comes meanwhile is
-// kept as text and said when the phone is back.
-type voiceFollower struct {
-	device, pane string
-	deps         voiceFollowerDeps
+// Out is where a follower's speech goes: the phone's connection, or the
+// desktop's speakers. Its methods are called by one goroutine at a time.
+type Out interface {
+	// Audio plays or sends a piece. It may block while it plays; it returns
+	// when ctx ends (the sentence is skipped or hushed).
+	Audio(ctx context.Context, a Audio) error
+	// Stop drops what is left of sentence seq.
+	Stop(seq uint32) error
+	// Down reports that the voice service failed.
+	Down() error
+}
+
+// Deps are the follower's links to the rest of the program.
+type Deps struct {
+	Host   Host
+	Open   func(name string, pid int) agentchat.Source // the reader of an agent
+	Speech Service
+	// Panes lists the panes whose agents are announced when they wait,
+	// finish or fail. nil: no announcements.
+	Panes func() []Pane
+	// Turn says whether the user's message entryID asked for a spoken
+	// answer: the whole answer is read then, else only its start (up to
+	// code, a table or a heading). nil: every answer is read whole.
+	Turn func(entryID string) bool
+	// Grace is how long the follower outlives its Out: what comes meanwhile
+	// is kept as text and said when an Out is back. 0: forever.
+	Grace   time.Duration
+	Now     func() time.Time
+	OnClose func() // called once, when the follower closes
+}
+
+// errOut marks a failure of the Out, not the voice service.
+var errOut = errors.New("voice output gone")
+
+// Follower reads one pane's agent out loud: its new assistant messages, and
+// the other agents that finish or wait.
+type Follower struct {
+	pane string
+	deps Deps
 
 	mu         sync.Mutex
 	wake       *sync.Cond
-	out        voiceOut  // nil while the phone is away
+	out        Out       // nil while away
 	detachedAt time.Time // when out went away
 	sentences  []string
 	announces  []string
-	gap        []string // announcements made while the phone was away
+	gap        []string // announcements made while out was away
 	cancel     context.CancelFunc
 	seq        uint32
-	down       bool // "down" was sent, and nothing was said since
+	down       bool // Down was reported, and nothing was said since
 	hushed     bool // the answer being said was stopped: silent until the next user message
+	muted      bool // nothing new is queued
 	closed     bool
 	stopTick   chan struct{}
 
-	// The poll's own state, only touched by poll (one goroutine).
+	// The poll's own state, only touched under pollMu.
 	pollMu      sync.Mutex
-	chat        ChatSource
+	chat        agentchat.Source
 	codexThread string
 	pid         int
 	started     bool
 	seen        map[string]bool
 	full        bool
-	agents      map[string]AgentInfo
+	agents      map[string]Agent
 	agentsSet   bool
 }
 
-// newVoiceFollower starts the follower's speaker; poll is the caller's to
-// run (run does it every voicePoll).
-func newVoiceFollower(deps voiceFollowerDeps, device, pane string) *voiceFollower {
-	if deps.now == nil {
-		deps.now = time.Now
+// NewFollower starts the follower of pane; nothing is said until Attach.
+// Poll is the caller's to run (Run does it every interval).
+func NewFollower(deps Deps, pane string) *Follower {
+	if deps.Now == nil {
+		deps.Now = time.Now
 	}
-	f := &voiceFollower{device: device, pane: pane, deps: deps, stopTick: make(chan struct{})}
+	if deps.Speech == nil {
+		deps.Speech = None{}
+	}
+	f := &Follower{pane: pane, deps: deps, stopTick: make(chan struct{})}
 	f.wake = sync.NewCond(&f.mu)
 	go f.speaker()
 	return f
 }
 
-// run polls every interval until the follower closes.
-func (f *voiceFollower) run(every time.Duration) {
+// Pane returns the pane followed.
+func (f *Follower) Pane() string { return f.pane }
+
+// Run polls every interval until the follower closes.
+func (f *Follower) Run(every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -94,14 +136,14 @@ func (f *voiceFollower) run(every time.Duration) {
 		case <-f.stopTick:
 			return
 		case <-t.C:
-			f.poll()
+			f.Poll()
 		}
 	}
 }
 
-// attach gives the follower the phone's connection, and says first what
-// happened while it was away.
-func (f *voiceFollower) attach(out voiceOut) {
+// Attach gives the follower its Out, and says first what happened while it
+// was away.
+func (f *Follower) Attach(out Out) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.out, f.detachedAt = out, time.Time{}
@@ -112,33 +154,34 @@ func (f *voiceFollower) attach(out voiceOut) {
 	f.wake.Broadcast()
 }
 
-// detach notes that the phone's connection is gone.
-func (f *voiceFollower) detach() {
+// Detach notes that out is gone, if it is the follower's, and says whether
+// it was.
+func (f *Follower) Detach(out Out) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.out == nil {
-		return
+	if f.out == nil || f.out != out {
+		return false
 	}
-	f.out, f.detachedAt = nil, f.deps.now()
+	f.out, f.detachedAt = nil, f.deps.Now()
+	if f.cancel != nil {
+		f.cancel()
+	}
+	return true
+}
+
+// Skip stops the sentence being said; the next one follows.
+func (f *Follower) Skip() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.cancel != nil {
 		f.cancel()
 	}
 }
 
-// skip stops the sentence being said; the next one follows.
-func (f *voiceFollower) skip() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.cancel != nil {
-		f.cancel()
-	}
-}
-
-// hush stops the answer being said for good: what is left to say is
-// dropped, the phone stops playing, and the rest of that answer stays
-// silent until the user's next message (the phone's stop, or its
-// microphone).
-func (f *voiceFollower) hush() {
+// Hush stops the answer being said for good: what is left to say is
+// dropped, the Out stops playing, and the rest of that answer stays silent
+// until the user's next message.
+func (f *Follower) Hush() {
 	f.mu.Lock()
 	f.sentences, f.announces = nil, nil
 	f.hushed = true
@@ -148,12 +191,26 @@ func (f *voiceFollower) hush() {
 	out, seq := f.out, f.seq
 	f.mu.Unlock()
 	if out != nil {
-		_ = out.stop(VoiceStopMsg{Seq: seq})
+		_ = out.Stop(seq)
 	}
 }
 
-// close stops the follower for good and takes the device's flag off.
-func (f *voiceFollower) close() {
+// SetMuted stops queuing what is new, and drops what is queued; unmuted, the
+// follower goes on with the next message, the ones said meanwhile are lost.
+func (f *Follower) SetMuted(muted bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.muted = muted
+	if muted {
+		f.sentences, f.announces, f.gap = nil, nil, nil
+		if f.cancel != nil {
+			f.cancel()
+		}
+	}
+}
+
+// Close stops the follower for good.
+func (f *Follower) Close() {
 	f.mu.Lock()
 	if f.closed {
 		f.mu.Unlock()
@@ -166,51 +223,55 @@ func (f *voiceFollower) close() {
 	close(f.stopTick)
 	f.wake.Broadcast()
 	f.mu.Unlock()
-	f.deps.reg.set(f.device, f.pane, false)
-	if f.deps.onClose != nil {
-		f.deps.onClose()
+	if f.deps.OnClose != nil {
+		f.deps.OnClose()
 	}
 }
 
-// poll reads what is new: the pane's transcript and the other agents. A
-// phone away for voiceGrace closes the follower.
-func (f *voiceFollower) poll() {
+// Poll reads what is new: the pane's transcript and the other agents. A
+// follower away for longer than Grace closes.
+func (f *Follower) Poll() {
 	f.mu.Lock()
 	closed := f.closed
-	expired := !f.detachedAt.IsZero() && f.deps.now().Sub(f.detachedAt) >= voiceGrace
+	expired := f.deps.Grace > 0 && !f.detachedAt.IsZero() && f.deps.Now().Sub(f.detachedAt) >= f.deps.Grace
 	f.mu.Unlock()
 	if closed {
 		return
 	}
 	if expired {
-		f.close()
+		f.Close()
 		return
 	}
 	f.pollMu.Lock()
 	defer f.pollMu.Unlock()
 	f.pollChat()
-	f.pollAgents()
+	if f.deps.Panes != nil {
+		f.pollAgents()
+	}
 }
 
 // pollChat queues the spoken part of each new assistant entry. The first
 // read of a session is history: it is only noted.
-func (f *voiceFollower) pollChat() {
-	name := f.deps.host.Foreground(f.pane)
-	if !HasChat(name) {
+func (f *Follower) pollChat() {
+	name := f.deps.Host.Foreground(f.pane)
+	if !agentchat.Has(name) {
 		f.chat = nil // the agent left; one started again is a new session
 		return
 	}
-	pid := f.deps.host.ForegroundPid(f.pane)
+	pid := f.deps.Host.ForegroundPid(f.pane)
 	if f.chat == nil || pid != f.pid {
-		f.chat, f.pid, f.started = f.deps.source(name, pid), pid, false
+		f.chat, f.pid, f.started = f.deps.Open(name, pid), pid, false
+	}
+	if f.chat == nil {
+		return
 	}
 	list, changed, err := f.chat.Entries()
 	if err != nil {
 		return
 	}
 	// Resuming another Codex thread keeps the TUI process alive.
-	if c, ok := f.chat.(*codexChat); ok && c.thread != f.codexThread {
-		f.codexThread = c.thread
+	if th := agentchat.Thread(f.chat); th != f.codexThread {
+		f.codexThread = th
 		f.started = false
 	}
 	if !f.started {
@@ -237,11 +298,12 @@ func (f *voiceFollower) pollChat() {
 		}
 		switch e.Role {
 		case "user":
-			f.full = f.deps.reg.turn(f.pane, e.ID)
+			f.full = f.deps.Turn == nil || f.deps.Turn(e.ID)
 			hushed, sawUser = false, true
 		case "assistant":
 			if !hushed {
-				say = append(say, sentences(spokenText(e.Text, f.full || name == "codex"))...)
+				// Codex has no hook to ask for a spoken answer: its answers are read whole.
+				say = append(say, Sentences(SpokenText(e.Text, f.full || name == "codex"))...)
 			}
 		}
 	}
@@ -252,7 +314,7 @@ func (f *voiceFollower) pollChat() {
 	} else if f.hushed {
 		say = nil // hushed while this poll read the transcript
 	}
-	if len(say) == 0 {
+	if len(say) == 0 || f.muted || f.closed {
 		f.mu.Unlock()
 		return
 	}
@@ -264,25 +326,25 @@ func (f *voiceFollower) pollChat() {
 // pollAgents announces the other panes' agents that start waiting, finish or
 // fail, and the followed pane's agent that starts waiting (its menu is not
 // in what is read out; its end is). The first look only takes note.
-func (f *voiceFollower) pollAgents() {
-	cur := map[string]AgentInfo{}
+func (f *Follower) pollAgents() {
+	cur := map[string]Agent{}
 	var say []string
-	for _, s := range f.deps.host.Sessions() {
-		if s.Agent == nil {
+	for _, p := range f.deps.Panes() {
+		if p.Agent == nil {
 			continue
 		}
-		cur[s.Key] = *s.Agent
+		cur[p.Key] = *p.Agent
 		if !f.agentsSet {
 			continue
 		}
-		name := s.Name
+		name := p.Name
 		if name == "" {
-			name = s.Key
+			name = p.Key
 		}
-		if s.Key == f.pane && s.Agent.State != "blocked" {
+		if p.Key == f.pane && p.Agent.State != "blocked" {
 			continue
 		}
-		if a := announcement(f.agents[s.Key], *s.Agent, name); a != "" {
+		if a := announcement(f.agents[p.Key], *p.Agent, name); a != "" {
 			say = append(say, a)
 		}
 	}
@@ -291,9 +353,11 @@ func (f *voiceFollower) pollAgents() {
 		return
 	}
 	f.mu.Lock()
-	if f.out == nil {
+	switch {
+	case f.muted || f.closed:
+	case f.out == nil:
 		f.gap = append(f.gap, say...)
-	} else {
+	default:
 		f.announces = append(f.announces, say...)
 		f.wake.Broadcast()
 	}
@@ -302,7 +366,7 @@ func (f *voiceFollower) pollAgents() {
 
 // announcement is the sentence for an agent that went from prev to cur, or
 // "" when there is nothing to say.
-func announcement(prev, cur AgentInfo, name string) string {
+func announcement(prev, cur Agent, name string) string {
 	switch cur.State {
 	case "blocked":
 		if prev.State == "blocked" && prev.Since.Equal(cur.Since) {
@@ -329,7 +393,7 @@ func announcement(prev, cur AgentInfo, name string) string {
 	return ""
 }
 
-// gapSentence groups the announcements made while the phone was away.
+// gapSentence groups the announcements made while the Out was away.
 func gapSentence(list []string) string {
 	s := list[len(list)-1]
 	if len(list) > 1 {
@@ -340,7 +404,7 @@ func gapSentence(list []string) string {
 
 // speaker says the queue, one sentence at a time: announcements first, but
 // never in the middle of a sentence.
-func (f *voiceFollower) speaker() {
+func (f *Follower) speaker() {
 	for {
 		f.mu.Lock()
 		for !f.closed && (f.out == nil || len(f.announces)+len(f.sentences) == 0) {
@@ -363,15 +427,15 @@ func (f *voiceFollower) speaker() {
 		seq, out := f.seq, f.out
 		f.mu.Unlock()
 
-		rate, err := f.deps.svc.Speak(ctx, text, func(pcm []byte, rate int) error {
-			if err := out.audio(AudioMsg{Seq: seq, Rate: rate, Data: pcm}); err != nil {
-				return errors.Join(errVoiceOut, err)
+		rate, err := f.deps.Speech.Speak(ctx, text, func(pcm []byte, rate int) error {
+			if err := out.Audio(ctx, Audio{Seq: seq, Rate: rate, Data: pcm}); err != nil {
+				return errors.Join(errOut, err)
 			}
 			return nil
 		})
 		if err == nil {
-			if out.audio(AudioMsg{Seq: seq, Rate: rate, End: true}) != nil {
-				err = errVoiceOut
+			if out.Audio(ctx, Audio{Seq: seq, Rate: rate, End: true}) != nil {
+				err = errOut
 			}
 		}
 		cancelled := ctx.Err() != nil
@@ -379,25 +443,25 @@ func (f *voiceFollower) speaker() {
 
 		f.mu.Lock()
 		f.cancel = nil
-		var report voiceOut
+		var report Out
 		switch {
 		case err == nil:
 			f.down = false
-		case f.out == nil && (cancelled || errors.Is(err, errVoiceOut)):
-			// The phone went away mid-sentence: say it again when it is back.
+		case f.out == nil && (cancelled || errors.Is(err, errOut)):
+			// The Out went away mid-sentence: say it again when it is back.
 			if announce {
 				f.gap = append([]string{text}, f.gap...)
 			} else {
 				f.sentences = append([]string{text}, f.sentences...)
 			}
-		case cancelled || errors.Is(err, errVoiceOut):
+		case cancelled || errors.Is(err, errOut):
 			// skip, flush or close.
 		case !f.down:
 			f.down, report = true, f.out
 		}
 		f.mu.Unlock()
 		if report != nil {
-			_ = report.status(VoiceStatusMsg{Kind: "down"})
+			_ = report.Down()
 		}
 	}
 }

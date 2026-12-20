@@ -801,7 +801,7 @@ func (s *Server) refresh(list []*sess) {
 		if c == nil {
 			continue
 		}
-		m := Meta{Name: fg, Cwd: se.s.Cwd(), FgCwd: se.s.ForegroundCwd()}
+		m := Meta{Name: fg, Cwd: se.s.Cwd(), FgCwd: se.s.ForegroundCwd(), FgPgid: se.s.ForegroundPgid()}
 		if se.swapMeta(m) {
 			c.sendJSON(MsgMeta, se.key, m)
 		}
@@ -1279,7 +1279,7 @@ func (s *Server) attach(c *conn, key string, req AttachReq) {
 	if p := se.pending.Swap(nil); p != nil {
 		c.send(frame{typ: MsgPending, key: key, data: []byte(*p)})
 	}
-	m := Meta{Name: se.s.ForegroundName(), Cwd: se.s.Cwd(), FgCwd: se.s.ForegroundCwd()}
+	m := Meta{Name: se.s.ForegroundName(), Cwd: se.s.Cwd(), FgCwd: se.s.ForegroundCwd(), FgPgid: se.s.ForegroundPgid()}
 	se.swapMeta(m)
 	c.sendJSON(MsgMeta, key, m)
 	s.mu.Lock()

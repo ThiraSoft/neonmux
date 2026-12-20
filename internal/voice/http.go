@@ -1,4 +1,4 @@
-package remote
+package voice
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -16,57 +17,152 @@ import (
 )
 
 const (
-	defaultVoiceRate = 24000 // sample rate assumed when the service does not send one
-	voiceChunkSize   = 9600  // bytes of PCM handed to the callback at once (even: 16-bit samples)
-	maxVoiceJSON     = 1 << 20
-	maxVoiceErrText  = 200 // bytes of a non-JSON error body quoted in the error
-
-	// voiceStall is how long speech may give nothing (its headers, then each
-	// piece) before the sentence is given up: a service that hangs must not
-	// hold the queue, announcements included. It covers loading the model.
-	voiceStall = 15 * time.Second
+	defaultRate    = 24000 // sample rate assumed when the service does not send one
+	chunkSize      = 9600  // bytes of PCM handed to the callback at once (even: 16-bit samples)
+	maxJSON        = 1 << 20
+	maxErrText     = 200 // bytes of a non-JSON error body quoted in the error
+	DefaultTimeout = 15 * time.Second
 )
 
-// errVoiceDown reports that the voice service cannot be reached at all.
-var errVoiceDown = errors.New("voice service unreachable")
+// ErrDown reports that the voice service cannot be reached at all.
+var ErrDown = errors.New("voice service unreachable")
 
-// voiceService is the speech side of the voice mode: text to speech and
-// speech to text.
-type voiceService interface {
-	// Speak synthesizes text and calls chunk with the raw 16-bit PCM, and its
-	// sample rate, as it arrives. It returns that sample rate.
+// Service is text to speech and speech to text. The audio is 16-bit signed
+// little-endian mono PCM both ways.
+type Service interface {
+	// Speak synthesizes text and calls chunk with the PCM, and its sample
+	// rate, as it arrives. It returns that sample rate. An error returned by
+	// chunk stops the speech and is returned as it is.
 	Speak(ctx context.Context, text string, chunk func(pcm []byte, rate int) error) (rate int, err error)
 	// Transcribe returns the text of a WAV recording.
 	Transcribe(ctx context.Context, wav []byte) (string, error)
 	// TranscribeLive starts a transcription of PCM at rate, fed while the
-	// user speaks. partial gets the text so far as it comes.
-	TranscribeLive(ctx context.Context, rate int, partial func(text string)) liveTranscription
+	// user speaks. partial gets the text so far as it comes, when the
+	// service gives any.
+	TranscribeLive(ctx context.Context, rate int, partial func(text string)) Live
 }
 
-// gladyss is a voiceService backed by the local gladyss HTTP service, which
-// speaks the OpenAI audio routes.
-type gladyss struct {
+// The providers New knows.
+const (
+	// Gladyss is the gladyss service: the OpenAI audio routes, speech
+	// streamed with the sample rate in X-Sample-Rate, and a full duplex
+	// route for live transcription.
+	Gladyss = "gladyss"
+	// OpenAI is any service with OpenAI's /v1/audio/speech and
+	// /v1/audio/transcriptions routes (OpenAI itself, or a local server
+	// that copies them). Live transcription is done on the whole
+	// recording once it ends.
+	OpenAI = "openai"
+)
+
+// Config says which voice service to use and how to ask it.
+type Config struct {
+	Provider string // Gladyss (the default) or OpenAI
+	URL      string // base URL, without /v1
+	APIKey   string // sent as a bearer token, "" for none
+
+	Model    string         // speech model, "" for the provider's default
+	Voice    string         // "" for the provider's default
+	STTModel string         // transcription model, "" for the provider's default
+	Options  map[string]any // more fields of the speech request, as they are
+
+	// Timeout is how long speech may give nothing (its headers, then each
+	// piece) before the sentence is given up: a service that hangs must
+	// not hold the queue. It covers loading a model. 0: DefaultTimeout.
+	Timeout time.Duration
+}
+
+// New returns the service cfg describes, None when it has no URL.
+func New(cfg Config) (Service, error) {
+	if cfg.URL == "" {
+		return None{}, nil
+	}
+	switch cfg.Provider {
+	case "", Gladyss, OpenAI:
+	default:
+		return nil, fmt.Errorf("voice provider %q unknown (%s or %s)", cfg.Provider, Gladyss, OpenAI)
+	}
+	// No client timeout: speech streams for as long as a sentence lasts;
+	// each request has its own context.
+	return newHTTP(cfg, &http.Client{}), nil
+}
+
+// httpService is a Service over HTTP, for both providers.
+type httpService struct {
 	base      string
 	client    *http.Client
+	cfg       Config
 	stall     time.Duration // a request that gets nothing for that long gives up
 	finalWait time.Duration // how long a live transcription waits for its final text
 }
 
-// newGladyss returns a voiceService for the gladyss service at base, using
-// client for the requests. A trailing slash on base is ignored.
-func newGladyss(base string, client *http.Client) voiceService {
-	return &gladyss{base: strings.TrimSuffix(base, "/"), client: client, stall: voiceStall, finalWait: liveFinalWait}
+// newHTTP returns the service of cfg using client for the requests, with
+// the provider's defaults filled in. A trailing slash on the URL is ignored.
+func newHTTP(cfg Config, client *http.Client) *httpService {
+	if cfg.Provider == "" {
+		cfg.Provider = Gladyss
+	}
+	if cfg.Provider == OpenAI {
+		cfg.Model = cmp(cfg.Model, "gpt-4o-mini-tts")
+		cfg.Voice = cmp(cfg.Voice, "alloy")
+		cfg.STTModel = cmp(cfg.STTModel, "whisper-1")
+	} else {
+		cfg.STTModel = cmp(cfg.STTModel, "stt")
+	}
+	stall := cfg.Timeout
+	if stall <= 0 {
+		stall = DefaultTimeout
+	}
+	return &httpService{base: strings.TrimSuffix(cfg.URL, "/"), client: client, cfg: cfg, stall: stall, finalWait: liveFinalWait}
+}
+
+// cmp returns s, or def when s is empty.
+func cmp(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+// speechBody is the JSON of a speech request for text.
+func (g *httpService) speechBody(text string) ([]byte, error) {
+	req := maps.Clone(g.cfg.Options)
+	if req == nil {
+		req = map[string]any{}
+	}
+	req["input"] = text
+	req["response_format"] = "pcm"
+	if g.cfg.Provider == Gladyss {
+		req["stream"] = true
+	}
+	if g.cfg.Model != "" {
+		req["model"] = g.cfg.Model
+	}
+	if g.cfg.Voice != "" {
+		req["voice"] = g.cfg.Voice
+	}
+	return json.Marshal(req)
+}
+
+// newRequest is a POST to path on the service, with the API key if any.
+func (g *httpService) newRequest(ctx context.Context, path string, body io.Reader, contentType string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	if g.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+g.cfg.APIKey)
+	}
+	return req, nil
 }
 
 // Speak streams the synthesized speech for text to chunk, in pieces of at
-// most voiceChunkSize bytes. The rate comes from the X-Sample-Rate header.
+// most chunkSize bytes. The rate comes from the X-Sample-Rate header, else
+// it is OpenAI's 24 kHz.
 // Errors returned by chunk stop the stream and are returned as they are.
-func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte, rate int) error) (int, error) {
-	body, err := json.Marshal(map[string]any{
-		"input":           text,
-		"response_format": "pcm",
-		"stream":          true,
-	})
+func (g *httpService) Speak(ctx context.Context, text string, chunk func(pcm []byte, rate int) error) (int, error) {
+	body, err := g.speechBody(text)
 	if err != nil {
 		return 0, err
 	}
@@ -79,44 +175,43 @@ func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte,
 	defer watchdog.Stop()
 	fail := func(err error) error {
 		if stalled.Load() {
-			return fmt.Errorf("%w: no answer for %v", errVoiceDown, g.stall)
+			return fmt.Errorf("%w: no answer for %v", ErrDown, g.stall)
 		}
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base+"/v1/audio/speech", bytes.NewReader(body))
+	req, err := g.newRequest(ctx, "/v1/audio/speech", bytes.NewReader(body), "application/json")
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return 0, fail(fmt.Errorf("%w: %v", errVoiceDown, err))
+		return 0, fail(fmt.Errorf("%w: %v", ErrDown, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return 0, voiceStatusError(resp)
+		return 0, statusError(resp)
 	}
 
 	rate, err := strconv.Atoi(resp.Header.Get("X-Sample-Rate"))
 	if err != nil || rate <= 0 {
-		rate = defaultVoiceRate
+		rate = defaultRate
 	}
 
-	// Every piece but the last is a whole number of voiceChunkSize bytes,
+	// Every piece but the last is a whole number of chunkSize bytes,
 	// so no sample is ever split between two calls.
-	buf := make([]byte, voiceChunkSize)
+	buf := make([]byte, chunkSize)
 	var pending []byte
 	for {
 		watchdog.Reset(g.stall)
 		n, rerr := resp.Body.Read(buf)
 		pending = append(pending, buf[:n]...)
-		for len(pending) >= voiceChunkSize {
+		for len(pending) >= chunkSize {
 			watchdog.Stop()
-			if err := chunk(pending[:voiceChunkSize], rate); err != nil {
+			if err := chunk(pending[:chunkSize], rate); err != nil {
 				return rate, err
 			}
-			pending = pending[voiceChunkSize:]
+			pending = pending[chunkSize:]
 		}
 		if rerr == io.EOF {
 			break
@@ -135,7 +230,7 @@ func (g *gladyss) Speak(ctx context.Context, text string, chunk func(pcm []byte,
 
 // Transcribe posts the WAV recording to the transcription route and returns
 // the recognized text.
-func (g *gladyss) Transcribe(ctx context.Context, wav []byte) (string, error) {
+func (g *httpService) Transcribe(ctx context.Context, wav []byte) (string, error) {
 	var form bytes.Buffer
 	mw := multipart.NewWriter(&form)
 	fw, err := mw.CreateFormFile("file", "voice.wav")
@@ -145,48 +240,47 @@ func (g *gladyss) Transcribe(ctx context.Context, wav []byte) (string, error) {
 	if _, err := fw.Write(wav); err != nil {
 		return "", err
 	}
-	if err := mw.WriteField("model", "stt"); err != nil {
+	if err := mw.WriteField("model", g.cfg.STTModel); err != nil {
 		return "", err
 	}
 	if err := mw.Close(); err != nil {
 		return "", err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base+"/v1/audio/transcriptions", &form)
+	req, err := g.newRequest(ctx, "/v1/audio/transcriptions", &form, mw.FormDataContentType())
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", errVoiceDown, err)
+		return "", fmt.Errorf("%w: %v", ErrDown, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return "", voiceStatusError(resp)
+		return "", statusError(resp)
 	}
 
 	var out struct {
 		Text string `json:"text"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxVoiceJSON)).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSON)).Decode(&out); err != nil {
 		return "", fmt.Errorf("voice service: bad transcription response: %w", err)
 	}
 	return out.Text, nil
 }
 
-// voiceStatusError builds the error for a response with a failing status. It
+// statusError builds the error for a response with a failing status. It
 // quotes the "error" field of a JSON body, or else the start of the raw body.
-func voiceStatusError(resp *http.Response) error {
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxVoiceJSON))
+func statusError(resp *http.Response) error {
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxJSON))
 	msg := strings.TrimSpace(string(raw))
 	var payload struct {
 		Error string `json:"error"`
 	}
 	if json.Unmarshal(raw, &payload) == nil && payload.Error != "" {
 		msg = payload.Error
-	} else if len(msg) > maxVoiceErrText {
-		msg = msg[:maxVoiceErrText]
+	} else if len(msg) > maxErrText {
+		msg = msg[:maxErrText]
 	}
 	return fmt.Errorf("voice service: %d %s", resp.StatusCode, msg)
 }

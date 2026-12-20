@@ -46,7 +46,14 @@ The config is **reloaded as soon as it is saved**, for example after `mod+,` ope
   "remote_idle_off": 30,
   "remote_port": 8007,
   "remote_page_port": 8006,
-  "voice_url": "http://127.0.0.1:8420"
+  "voice_url": "http://127.0.0.1:8420",
+  "voice_provider": "gladyss",
+  "voice_api_key_env": "",
+  "voice_model": "",
+  "voice_name": "",
+  "voice_stt_model": "",
+  "voice_options": {},
+  "voice_timeout": 0
 }
 ```
 
@@ -76,7 +83,14 @@ The config is **reloaded as soon as it is saved**, for example after `mod+,` ope
 - `agent_flash_duration`: how long each flash lasts, in seconds, from 0.1 to 5 (default 0.5). Raising the count keeps the same rhythm: 4 flashes of 0.5 s last 2 seconds in all.
 - `remote_idle_off`: minutes without a phone before remote control turns itself off (default `30`, `0` never). The old `"30m"` string form still works.
 - `remote`, `remote_idle_off`, `remote_port`, `remote_page_port`: remote control from a phone, see [docs/remote.md](remote.md#configuration).
-- `voice_url`: the voice service of the phone's car mode (default `http://127.0.0.1:8420`, gladyss), see [docs/remote.md](remote.md#car-mode).
+- `voice_url`: the voice service of the phone's car mode and of the panes' TTS, without `/v1` (default `http://127.0.0.1:8420`, gladyss), see [docs/remote.md](remote.md#car-mode).
+- `voice_provider`: `gladyss` (the default) or `openai`, for any service with OpenAI's `/v1/audio/speech` and `/v1/audio/transcriptions` routes: OpenAI itself (`"voice_url": "https://api.openai.com"`) or a local server that copies them. gladyss streams the speech and transcribes while you speak. With `openai`, the recording is transcribed once it ends.
+- `voice_api_key_env`: the environment variable that holds the service's API key, sent as a bearer token (`"OPENAI_API_KEY"` for OpenAI). The key itself never goes in the config.
+- `voice_model`, `voice_name`, `voice_stt_model`: the speech model, the voice and the transcription model. Empty, the provider's default: gladyss chooses for the first two and gets `stt` for the third; `openai` gets `gpt-4o-mini-tts`, `alloy` and `whisper-1`.
+- `voice_options`: more fields of the speech request, sent as they are. For gladyss, `{"engine": "qwen", "autotune": true}` picks its Qwen3-TTS engine and its autotune.
+- `voice_timeout`: seconds the service may stay silent, before the speech starts or between two pieces, before the sentence is given up (default 15 with `0`). An engine that loads its model on the card at the first sentence needs more: 60 for gladyss's Qwen3-TTS.
+
+The palette's "TTS: toggle focused pane" reads the answers of the agent in the active pane aloud (Claude Code, agentkit or Codex), with the same voice service, on the machine's speakers. "TTS" shows in the pane header while it is on. "TTS: toggle global mute" silences every pane at once, without turning them off.
 
 Available themes: `neon-tokyo`, `synthwave`, `matrix`, `amber`, `ice`, `acid`, `dark-magic`, `blood-moon`, `vaporwave`, `abyss`, `mono-dark`, `mono-light`. **Dark Magic** goes for restraint: a black with a faint violet tint, desaturated hues (amethyst, old gold, sage), over a very faint arcane dust.
 

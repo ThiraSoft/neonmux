@@ -184,6 +184,10 @@ func (a *App) do(action string) {
 		defer sfx.Play(s)
 	}
 	switch {
+	case action == "tts.pane":
+		a.togglePaneSpeech()
+	case action == "tts.mute":
+		a.toggleSpeechMute()
 	case action == "sound.toggle":
 		a.toggleSound()
 	case action == "term.new":
@@ -718,6 +722,8 @@ func (a *App) commands() []command {
 		{label: "Background: none", action: "bg.none"},
 		{label: "Animated background on/off", action: "bg.animate"},
 		{label: "Sound on/off", action: "sound.toggle"},
+		{label: "TTS: toggle focused pane", action: "tts.pane"},
+		{label: "TTS: toggle global mute", action: "tts.mute"},
 		{label: "Power: eco (30 fps, still background)", action: "power.eco"},
 		{label: "Power: auto (60 fps, paused when unfocused)", action: "power.balanced"},
 		{label: "Power: max (120 fps, always animated)", action: "power.max"},

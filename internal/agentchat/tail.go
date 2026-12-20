@@ -1,4 +1,4 @@
-package remote
+package agentchat
 
 import (
 	"bytes"
@@ -12,13 +12,13 @@ type chatTail struct {
 	offset    int64  // byte offset of the end of the last complete line parsed
 	bytesRead int64  // bytes read from that transcript so far
 
-	list []ChatEntry // the last chatMax entries, oldest first
+	list []Entry // the last Max entries, oldest first
 }
 
 // readNew parses the lines appended since the last complete line and says
 // whether the entry list changed. A transcript not written yet is an empty
 // conversation. A transcript grows to megabytes while only
-// its end is shown, so the first read starts at most chatTailMax bytes before
+// its end is shown, so the first read starts at most tailMax bytes before
 // the end; a partial line there is dropped up to its newline.
 func (c *chatTail) readNew(parse func([]byte, int64) bool) (bool, error) {
 	if c.path == "" {
@@ -33,8 +33,8 @@ func (c *chatTail) readNew(parse func([]byte, int64) bool) (bool, error) {
 	start := c.offset
 	tailSkip := false
 	switch {
-	case c.offset == 0 && size > chatTailMax:
-		start = size - chatTailMax
+	case c.offset == 0 && size > tailMax:
+		start = size - tailMax
 		tailSkip = true
 	case c.offset > size:
 		// Truncated or rewritten from scratch: read it all again.
@@ -103,9 +103,9 @@ func readAt(path string, off, n int64) ([]byte, error) {
 	return data, nil
 }
 
-func (c *chatTail) add(e ChatEntry) {
+func (c *chatTail) add(e Entry) {
 	c.list = append(c.list, e)
-	if over := len(c.list) - chatMax; over > 0 {
+	if over := len(c.list) - Max; over > 0 {
 		c.list = c.list[over:]
 	}
 }
