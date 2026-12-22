@@ -242,6 +242,10 @@ type VoiceStopMsg struct {
 type VoiceStatusMsg struct {
 	Kind string `json:"kind"`
 	Text string `json:"text,omitempty"`
+	// With partial: the recording it is about, and the milliseconds of its
+	// sound heard since the last word.
+	ID      uint32 `json:"id,omitempty"`
+	Silence int    `json:"silence,omitempty"`
 }
 
 // NewTermDoneMsg answers NewTerm (empty payload) with the new session,

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func (s *fakeSpeech) TranscribeLive(ctx context.Context, rate int, partial func(string)) Live {
+func (s *fakeSpeech) TranscribeLive(ctx context.Context, rate int, partial func(string, time.Duration)) Live {
 	return None{}.TranscribeLive(ctx, rate, partial)
 }
 
@@ -75,7 +75,7 @@ func TestGladyssLive(t *testing.T) {
 	defer srv.Close()
 
 	partials := make(chan string, 10)
-	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(s string) { partials <- s })
+	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(s string, _ time.Duration) { partials <- s })
 	next := func() string {
 		select {
 		case p := <-partials:
@@ -106,13 +106,34 @@ func TestGladyssLive(t *testing.T) {
 	}
 }
 
+// The silence gladyss heard comes with the text before it.
+func TestGladyssLiveSilence(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"text":" un"}`+"\n"+`{"silence":1.28}`+"\n"+`{"final":"un"}`+"\n")
+	}))
+	defer srv.Close()
+	type part struct {
+		text    string
+		silence time.Duration
+	}
+	var got []part
+	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(s string, d time.Duration) { got = append(got, part{s, d}) })
+	if text, err := l.Finish(context.Background()); err != nil || text != "un" {
+		t.Fatalf("final %q, err %v", text, err)
+	}
+	if len(got) != 2 || got[0] != (part{"un", 0}) || got[1] != (part{"un", 1280 * time.Millisecond}) {
+		t.Fatalf("partials %v", got)
+	}
+}
+
 func TestGladyssLiveFallsBackOnStatus(t *testing.T) {
 	for _, code := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusConflict, http.StatusServiceUnavailable} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(code)
 			w.Write([]byte(`{"error":"no"}`))
 		}))
-		l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string) { t.Error("partial on error") })
+		l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string, time.Duration) { t.Error("partial on error") })
 		l.Write([]byte("un"))
 		if _, err := l.Finish(context.Background()); err == nil {
 			t.Errorf("%d: Finish succeeded", code)
@@ -122,7 +143,7 @@ func TestGladyssLiveFallsBackOnStatus(t *testing.T) {
 }
 
 func TestGladyssLiveDown(t *testing.T) {
-	l := newHTTP(Config{URL: closedURL(t)}, http.DefaultClient).TranscribeLive(context.Background(), 24000, func(string) {})
+	l := newHTTP(Config{URL: closedURL(t)}, http.DefaultClient).TranscribeLive(context.Background(), 24000, func(string, time.Duration) {})
 	l.Write([]byte("un"))
 	if _, err := l.Finish(context.Background()); !errors.Is(err, ErrDown) {
 		t.Fatalf("err %v, want ErrDown", err)
@@ -135,7 +156,7 @@ func TestGladyssLiveNoFinal(t *testing.T) {
 		w.Write([]byte(`{"text":"un"}` + "\n"))
 	}))
 	defer srv.Close()
-	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string) {})
+	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string, time.Duration) {})
 	l.Write([]byte("un"))
 	if _, err := l.Finish(context.Background()); err == nil {
 		t.Fatal("Finish succeeded without a final line")
@@ -148,7 +169,7 @@ func TestGladyssLiveErrorLine(t *testing.T) {
 		w.Write([]byte(`{"error":"model failed to load"}` + "\n"))
 	}))
 	defer srv.Close()
-	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string) {})
+	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string, time.Duration) {})
 	if _, err := l.Finish(context.Background()); err == nil || !strings.Contains(err.Error(), "failed to load") {
 		t.Fatalf("err %v", err)
 	}
@@ -169,7 +190,7 @@ func TestGladyssLiveFinalWait(t *testing.T) {
 	defer srv.Close()
 	g := newHTTP(Config{URL: srv.URL}, srv.Client())
 	g.finalWait = 100 * time.Millisecond
-	l := g.TranscribeLive(context.Background(), 24000, func(string) {})
+	l := g.TranscribeLive(context.Background(), 24000, func(string, time.Duration) {})
 	start := time.Now()
 	if _, err := l.Finish(context.Background()); err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("err %v after %v", err, time.Since(start))
@@ -197,7 +218,7 @@ func TestGladyssLiveAbort(t *testing.T) {
 	var mu sync.Mutex
 	aborted, late := false, false
 	first := make(chan struct{}, 1)
-	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string) {
+	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string, time.Duration) {
 		mu.Lock()
 		defer mu.Unlock()
 		if aborted {
@@ -242,7 +263,7 @@ func TestGladyssLiveWriteNeverBlocks(t *testing.T) {
 	// release it before Close waits for it.
 	defer srv.Close()
 	defer close(release)
-	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string) {})
+	l := newHTTP(Config{URL: srv.URL}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string, time.Duration) {})
 	defer l.Abort()
 	done := make(chan struct{})
 	go func() {

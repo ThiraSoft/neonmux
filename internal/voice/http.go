@@ -38,8 +38,9 @@ type Service interface {
 	Transcribe(ctx context.Context, wav []byte) (string, error)
 	// TranscribeLive starts a transcription of PCM at rate, fed while the
 	// user speaks. partial gets the text so far as it comes, when the
-	// service gives any.
-	TranscribeLive(ctx context.Context, rate int, partial func(text string)) Live
+	// service gives any, and between words how much silence was heard since
+	// the last: of sound, so a service that is late does not pass for it.
+	TranscribeLive(ctx context.Context, rate int, partial func(text string, silence time.Duration)) Live
 }
 
 // The providers New knows.

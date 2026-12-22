@@ -9,7 +9,7 @@ import { startScan } from './pair.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
-import { Player, Recorder, audioSession, Awake, LiveRecord, Hush, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
+import { Player, Recorder, audioSession, Awake, LiveRecord, hushed, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
 import { Spectrum } from './spectrum.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
@@ -59,7 +59,6 @@ const S = {
   hearing: false,    // the microphone sends sound, not the zeros of its start
   recTimer: 0,
   liveRec: null,     // the recording being sent as it is made (voice.js LiveRecord)
-  hush: null,        // tells when it is over (voice.js Hush)
   sending: false,    // a recording went, the daemon has not said what it understood
   animTimer: 0,
   skipTimer: 0,
@@ -606,7 +605,6 @@ async function micStart() {
     if (S.conn) send(T.Record, { id, seq: p.seq, data: b64u(p.data), last: p.last });
   });
   S.liveRec = rec;
-  const hush = S.hush = new Hush(S.audio.sampleRate);
   let blocks = 0;
   try {
     await S.recorder.start(f => {
@@ -616,7 +614,6 @@ async function micStart() {
         S.hearing = true;
         carAnimate();
       }
-      if (hush.push(f) && S.recID === id) micSend();
     });
   } catch {
     if (S.recID !== id || !S.recording) return;
@@ -640,7 +637,8 @@ async function micStart() {
   }, 1500);
 }
 
-// micSend ends the recording, on a tap or after a silence (Hush): its last piece goes with Last, and the
+// micSend ends the recording, on a tap or after a silence (voice.js hushed):
+// its last piece goes with Last, and the
 // daemon answers with the final text.
 function micSend() {
   if (!S.recording) return;
@@ -681,10 +679,9 @@ function voiceStatus(msg) {
   if (!S.car || !msg || typeof msg.kind !== 'string') return;
   if (msg.kind === 'partial') {
     // Late words of a recording dropped or already answered stay hidden.
-    if (partialShown(S) && typeof msg.text === 'string') {
-      carStatus(msg.text, 'partial');
-      if (S.recording && S.hush) S.hush.words(msg.text);
-    }
+    if (!partialShown(S) || typeof msg.text !== 'string' || (msg.id && msg.id !== S.recID)) return;
+    if (!msg.silence) carStatus(msg.text, 'partial');
+    if (S.recording && hushed(msg)) micSend();
     return;
   }
   if (msg.kind !== 'nohook') S.sending = false;

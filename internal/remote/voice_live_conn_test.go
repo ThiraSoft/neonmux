@@ -15,7 +15,7 @@ import (
 // with the number of bytes received so far.
 type fakeLive struct {
 	s       *recordSpeech
-	partial func(string)
+	partial func(string, time.Duration)
 	mu      sync.Mutex
 	got     []byte
 }
@@ -25,7 +25,7 @@ func (l *fakeLive) Write(p []byte) {
 	l.got = append(l.got, p...)
 	n := len(l.got)
 	l.mu.Unlock()
-	l.partial(strconv.Itoa(n))
+	l.partial(strconv.Itoa(n), time.Duration(n)*time.Second)
 }
 
 func (l *fakeLive) Finish(context.Context) (string, error) {
@@ -37,7 +37,7 @@ func (l *fakeLive) Finish(context.Context) (string, error) {
 
 func (l *fakeLive) Abort() { l.s.aborts.Add(1) }
 
-func (s *recordSpeech) TranscribeLive(_ context.Context, rate int, partial func(string)) voice.Live {
+func (s *recordSpeech) TranscribeLive(_ context.Context, rate int, partial func(string, time.Duration)) voice.Live {
 	if rate != liveRate {
 		panic("live rate " + strconv.Itoa(rate))
 	}
@@ -76,7 +76,7 @@ func TestLiveRecordPartials(t *testing.T) {
 		RecordMsg{ID: 1, Seq: 2, Data: []byte("cd")},
 		RecordMsg{ID: 1, Seq: 3, Data: []byte("ef"), Last: true})
 	for _, want := range []string{"2", "4", "6"} {
-		if m := readStatus(t, c); m.Kind != "partial" || m.Text != want {
+		if m := readStatus(t, c); m.Kind != "partial" || m.Text != want || m.ID != 1 || strconv.Itoa(m.Silence) != want+"000" {
 			t.Fatalf("status %+v, want partial %s", m, want)
 		}
 	}

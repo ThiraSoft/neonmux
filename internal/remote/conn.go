@@ -1539,11 +1539,12 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					rec = &recording{id: rm.ID, isLive: rm.Live}
 					f.Hush() // the phone stopped playing to listen: the rest is not wanted
 					if rm.Live && r.voiceSvc != nil {
+						id := rm.ID
 						// The words understood so far go to the phone as
 						// they come; partial never runs after Abort or
 						// Finish returns.
-						rec.live = r.voiceSvc.TranscribeLive(context.Background(), liveRate, func(text string) {
-							_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "partial", Text: text})
+						rec.live = r.voiceSvc.TranscribeLive(context.Background(), liveRate, func(text string, silence time.Duration) {
+							_ = writeFrame(rw, wVoiceStatus, VoiceStatusMsg{Kind: "partial", Text: text, ID: id, Silence: int(silence.Milliseconds())})
 						})
 					}
 				}

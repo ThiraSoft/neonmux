@@ -15,7 +15,7 @@ import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
 import { bandBins, follow, drop } from './spectrum.js';
-import { downsample, pcmToFloat, Player, Upsampler, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, Hush, HUSH_MS, partialShown, hasSound, carPhase } from './voice.js';
+import { downsample, pcmToFloat, Player, Upsampler, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, hushed, HUSH_MS, partialShown, hasSound, carPhase } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -942,41 +942,8 @@ export async function run(log) {
     lr.end();
     check('live record end empty', sent.length === 1 && sent[0].seq === 1 && sent[0].data.length === 0 && sent[0].last === true);
   }
-  {
-    // Hush: seconds of voice or noise in, when it says to send out.
-    const rate = 24000;
-    let seed = 3;
-    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 1073741824 - 1; };
-    // feed pushes s seconds at that level; the seconds passed when it sends, or 0.
-    const feed = (h, s, level) => {
-      for (let i = 0; i < s * 50; i++) if (h.push(Float32Array.from({ length: rate / 50 }, () => level * rnd()))) return (i + 1) / 50;
-      return 0;
-    };
-    // talk is speech over a noise: syllables, and the gaps between them.
-    const talk = (h, s, noise) => { let sent = 0; for (let i = 0; i < s * 4; i++) sent = sent || feed(h, 0.15, 0.2) || feed(h, 0.1, noise); return sent; };
-    const near = (v, want) => Math.abs(v - want) < 0.15;
-    check('hush: 4 s', HUSH_MS === 4000);
-    for (const noise of [0, 0.002, 0.04]) {
-      const h = new Hush(rate);
-      const early = feed(h, 6, noise) || talk(h, 1, noise);
-      h.words('bonjour');
-      const cut = talk(h, 8, noise); // the words lag, the voice goes on
-      const pause = feed(h, 3, noise) || talk(h, 1, noise);
-      const at = feed(h, 6, noise);
-      check(`hush: sends 4 s after the voice (noise ${noise})`, !early && !cut && !pause && near(at, 3.9), JSON.stringify([early, cut, pause, at]));
-    }
-    const h = new Hush(rate);
-    talk(h, 2, 0);
-    check('hush: nothing understood, nothing sent', !feed(h, 10, 0));
-    h.words(' ');
-    check('hush: blank text is nothing', !feed(h, 1, 0));
-    h.words('bon');
-    const a = feed(h, 3, 0);
-    h.words('bonjour');
-    const b = feed(h, 3, 0);
-    h.words('bonjour ');
-    check('hush: late words put it off, the same words do not', !a && !b && near(feed(h, 3, 0), 1), JSON.stringify([a, b]));
-  }
+  check('hushed: 4 s of silence after a word', HUSH_MS === 4000 && hushed({ text: 'bonjour', silence: 4000 }) &&
+    !hushed({ text: 'bonjour', silence: 3920 }) && !hushed({ text: 'bonjour' }) && !hushed({ text: ' ', silence: 9000 }) && !hushed({ silence: 9000 }));
   check('partial shown only while listening or sending', partialShown({ recording: true }) && partialShown({ sending: true }) &&
     !partialShown({}) && !partialShown({ recording: false, sending: false }));
   check('has sound', !hasSound(new Float32Array(128)) && hasSound(Float32Array.from([0, 0, -0.001])) &&

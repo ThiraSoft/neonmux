@@ -256,7 +256,7 @@ func TestBufferedLive(t *testing.T) {
 		w.Write([]byte(`{"text":"bonjour"}`))
 	}))
 	defer srv.Close()
-	l := newHTTP(Config{URL: srv.URL, Provider: OpenAI}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string) { t.Error("partial") })
+	l := newHTTP(Config{URL: srv.URL, Provider: OpenAI}, srv.Client()).TranscribeLive(context.Background(), 24000, func(string, time.Duration) { t.Error("partial") })
 	l.Write(make([]byte, 4))
 	l.Write(make([]byte, 4))
 	if text, err := l.Finish(context.Background()); err != nil || text != "bonjour" {

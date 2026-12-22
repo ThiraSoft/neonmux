@@ -54,7 +54,7 @@ func (None) Speak(context.Context, string, func([]byte, int) error) (int, error)
 	return 0, ErrDown
 }
 func (None) Transcribe(context.Context, []byte) (string, error) { return "", ErrDown }
-func (None) TranscribeLive(context.Context, int, func(string)) Live {
+func (None) TranscribeLive(context.Context, int, func(string, time.Duration)) Live {
 	return noLive{}
 }
 
@@ -115,8 +115,8 @@ func (l *bufferedLive) Abort() {
 type liveRun struct {
 	g       *httpService
 	wait    time.Duration // how long Finish waits for more text
-	heard   chan struct{} // some text came
-	partial func(text string)
+	heard   chan struct{} // some text or silence came
+	partial func(text string, silence time.Duration)
 	queue   chan []byte        // PCM waiting to be written to the request body
 	pr      *io.PipeReader     // the request body
 	pw      *io.PipeWriter     // the other end of pr, fed by write
@@ -134,9 +134,9 @@ type liveRun struct {
 
 // TranscribeLive starts a transcription of the PCM written to it at rate. It
 // returns at once. On gladyss, partial is called with the text so far as the
-// service sends it; another service transcribes the whole recording once it
+// service sends it, and the silence after it; another service transcribes the whole recording once it
 // ends, and partial is not called.
-func (g *httpService) TranscribeLive(ctx context.Context, rate int, partial func(text string)) Live {
+func (g *httpService) TranscribeLive(ctx context.Context, rate int, partial func(text string, silence time.Duration)) Live {
 	if g.cfg.Provider != Gladyss {
 		return &bufferedLive{g: g, rate: rate}
 	}
@@ -268,9 +268,10 @@ func (l *liveRun) stream(ctx context.Context, rate int) (string, error) {
 	var acc strings.Builder
 	for sc.Scan() {
 		var line struct {
-			Text  *string `json:"text"`
-			Final *string `json:"final"`
-			Error *string `json:"error"`
+			Text    *string `json:"text"`
+			Silence float64 `json:"silence"` // seconds heard since the last word
+			Final   *string `json:"final"`
+			Error   *string `json:"error"`
 		}
 		if err := json.Unmarshal(sc.Bytes(), &line); err != nil {
 			return "", fmt.Errorf("voice service: bad transcription line: %w", err)
@@ -278,13 +279,15 @@ func (l *liveRun) stream(ctx context.Context, rate int) (string, error) {
 		if line.Error != nil {
 			return "", fmt.Errorf("voice service: %s", *line.Error)
 		}
-		if line.Text != nil {
-			acc.WriteString(*line.Text)
+		if line.Text != nil || line.Silence > 0 {
+			if line.Text != nil {
+				acc.WriteString(*line.Text)
+			}
 			select {
 			case l.heard <- struct{}{}:
 			default:
 			}
-			l.emit(acc.String())
+			l.emit(acc.String(), time.Duration(line.Silence*float64(time.Second)))
 		}
 		if line.Final != nil {
 			return *line.Final, nil
@@ -297,11 +300,11 @@ func (l *liveRun) stream(ctx context.Context, rate int) (string, error) {
 }
 
 // emit calls partial with the text so far, unless the transcription is aborted.
-func (l *liveRun) emit(acc string) {
+func (l *liveRun) emit(acc string, silence time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.aborted {
-		l.partial(strings.TrimSpace(acc))
+		l.partial(strings.TrimSpace(acc), silence)
 	}
 }
 

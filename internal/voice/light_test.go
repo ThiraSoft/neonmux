@@ -102,7 +102,7 @@ func TestLightSTTModel(t *testing.T) {
 	}
 	live := func() {
 		t.Helper()
-		if _, err := g.TranscribeLive(context.Background(), 24000, func(string) {}).Finish(context.Background()); err != nil {
+		if _, err := g.TranscribeLive(context.Background(), 24000, func(string, time.Duration) {}).Finish(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -130,7 +130,7 @@ func TestFinishWaitsWhileTextComes(t *testing.T) {
 	defer srv.Close()
 	g := newHTTP(Config{URL: srv.URL}, srv.Client())
 	g.finalWait = 300 * time.Millisecond
-	text, err := g.TranscribeLive(context.Background(), 24000, func(string) {}).Finish(context.Background())
+	text, err := g.TranscribeLive(context.Background(), 24000, func(string, time.Duration) {}).Finish(context.Background())
 	if err != nil || text != "xxxxxx" {
 		t.Fatalf("%q, %v", text, err)
 	}
