@@ -10,6 +10,7 @@ import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
 import { Player, Recorder, audioSession, Awake, LiveRecord, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
+import { Spectrum } from './spectrum.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 
@@ -51,6 +52,7 @@ const S = {
   audio: null,       // the AudioContext of the car mode, made in a tap
   player: null,
   recorder: null,
+  spectrum: null,    // the bars around the microphone (spectrum.js)
   awake: null,
   recID: 0,          // the recording being made or sent
   recording: false,
@@ -449,6 +451,7 @@ function carAnimate() {
   if (mic.dataset.phase === phase) return;
   mic.dataset.phase = phase;
   mic.className = 'mic ' + phase;
+  if (S.spectrum) S.spectrum.wake();
   if (!S.recording) mic.setAttribute('aria-label', phase === 'speaking' ? 'Stop' : 'Talk');
 }
 
@@ -496,11 +499,21 @@ function carStart() {
   $('term').classList.add('car');
   $('t-car-panel').hidden = false;
   $('t-car').setAttribute('aria-pressed', 'true');
+  S.spectrum = S.spectrum || new Spectrum($('t-spectrum'), () => {
+    const phase = $('t-mic').dataset.phase;
+    if (phase === 'listening') return { node: S.recorder && S.recorder.tap, who: 'you' };
+    if (phase === 'speaking') return { node: S.player && S.player.tap, who: 'agent' };
+    return { node: null, who: '' };
+  });
+  S.spectrum.wake();
   carStatus(S.audio ? '' : 'Pas de son sur ce navigateur');
   send(T.Voice, { pane: S.car, on: true });
   clearInterval(S.animTimer);
   S.animTimer = setInterval(carAnimate, 200);
   carAnimate();
+  // The panel takes rows from the terminal: the program is told, or its last
+  // lines (Claude Code's footer) stay under it.
+  refit(false);
 }
 
 // carStop leaves the car mode; tell says whether the daemon hears it (not
@@ -521,6 +534,19 @@ function carStop(tell = true) {
   $('t-car-panel').hidden = true;
   $('t-car').setAttribute('aria-pressed', 'false');
   carStatus('');
+  if (S.term) S.term.resize(); // the band is whole again, for the next size sent
+}
+
+// voicePick shows which of the machine's two voices speaks: the usual one, or
+// the light one that leaves the graphics card alone. null: it has only one.
+function voicePick(v) {
+  const btn = $('t-voice');
+  btn.hidden = !v || typeof v.light !== 'boolean';
+  if (btn.hidden) return;
+  S.light = v.light;
+  btn.textContent = v.light ? 'Légère' : 'HD';
+  btn.classList.toggle('light', v.light);
+  btn.setAttribute('aria-label', v.light ? 'Voix légère, passer à la voix HD' : 'Voix HD, passer à la voix légère');
 }
 
 // voiceStop is the microphone as a stop button, while the agent speaks: the
@@ -551,6 +577,12 @@ function carAudio() {
   S.audio = new AC();
   S.player = new Player(S.audio);
   S.recorder = new Recorder(S.audio);
+  // On the side: the sound does not go through them to be heard.
+  for (const x of [S.player, S.recorder]) {
+    x.tap = S.audio.createAnalyser();
+    x.tap.fftSize = 2048;
+    x.tap.smoothingTimeConstant = 0;
+  }
   S.audioBroken = false;
 }
 
@@ -1196,6 +1228,7 @@ async function authed(conn, m, a, key) {
   S.retry = 0;
   S.setThemeOK = !!(a && Array.isArray(a.themes) && a.themes.length);
   S.pushOK = !!(a && a.push);
+  voicePick(a && a.voice);
   startSession(conn);
 }
 
@@ -1259,7 +1292,7 @@ function onMessage({ type, msg }) {
         setReadWanted(S.reading, false);
         stopReading();
       }
-      if (S.car && !chatAvailable(S.sessions, S.car)) carStop();
+      if (S.car && !chatAvailable(S.sessions, S.car)) { carStop(); refit(false); }
       reopenReading();
       reopenCar();
       title();
@@ -1292,6 +1325,9 @@ function onMessage({ type, msg }) {
       break;
     case T.VoiceStop:
       if (S.player) S.player.stop(msg && typeof msg.seq === 'number' ? msg.seq : 0);
+      break;
+    case T.VoicePick:
+      voicePick(msg);
       break;
     case T.VoiceStatus:
       voiceStatus(msg);
@@ -1819,6 +1855,7 @@ async function pairDone(p, conn, reg, a, machineName) {
   S.term.reset();
   S.retry = 0;
   S.setThemeOK = !!(a && Array.isArray(a.themes) && a.themes.length);
+  voicePick(a && a.voice);
   startSession(conn);
 }
 
@@ -1882,7 +1919,7 @@ function wireUI() {
   $('t-smaller').addEventListener('click', () => scaleText(-1));
   $('t-car').addEventListener('click', () => {
     if (!S.key) return;
-    if (S.car) { setCarWanted(S.car, false); carStop(); return; }
+    if (S.car) { setCarWanted(S.car, false); carStop(); refit(false); return; }
     setCarWanted(S.key, true);
     carStart();
   });
@@ -1892,10 +1929,12 @@ function wireUI() {
     else micStart();
   });
   $('t-mic-cancel').addEventListener('click', () => micCancel());
+  $('t-voice').addEventListener('click', () => send(T.VoicePick, { light: !S.light }));
   $('t-car-exit').addEventListener('click', () => {
     // Left on purpose: it does not come back with the next connection.
     setCarWanted(S.car, false);
     carStop();
+    refit(false);
   });
   // The car mode turned on again without a tap (a reconnection) may find
   // the sound locked, and coming back from another app may leave it deaf:
@@ -2313,7 +2352,7 @@ function setupViewport() {
 // app's own files (fonts and jsQR left out), fetched past the cache. Keep in
 // step with FILES in sw.js (TestWebDevFilesInSW).
 const DEV_FILES = ['/', '/app.css', '/manifest.json', '/app.js', '/ui.js', '/store.js', '/machines.js', '/wire.js',
-  '/auth.js', '/conn.js', '/deliver.js', '/pair.js', '/term.js', '/boxdraw.js', '/chrome.js', '/md.js', '/voice.js', '/voice-worklet.js', '/themes.json', '/sw.js'];
+  '/auth.js', '/conn.js', '/deliver.js', '/pair.js', '/term.js', '/boxdraw.js', '/chrome.js', '/md.js', '/voice.js', '/voice-worklet.js', '/spectrum.js', '/themes.json', '/sw.js'];
 
 async function buildID(v) {
   if (!/devel|dirty/.test(v)) return v;

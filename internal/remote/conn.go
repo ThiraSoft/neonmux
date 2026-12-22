@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"reflect"
@@ -273,6 +274,7 @@ func (r *Remote) authedMsg(deviceID, resumeID string, now time.Time) AuthedMsg {
 		Addrs:    addrs,
 		Themes:   themeList(),
 		Push:     true,
+		Voice:    r.voicePick(),
 	}
 }
 
@@ -1504,6 +1506,18 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					r.voiceOn(authedDeviceID, vm.Pane, phoneVoice)
 				default:
 					r.voiceOff(authedDeviceID, vm.Pane)
+				}
+
+			case wVoicePick:
+				var pm VoicePickMsg
+				if err := json.Unmarshal(res.payload, &pm); err != nil {
+					continue
+				}
+				if sw, ok := r.voiceSvc.(voice.Switcher); ok && sw.HasLight() {
+					if err := sw.SetLight(pm.Light); err != nil {
+						log.Printf("voice: %v", err)
+					}
+					_ = writeFrame(rw, wVoicePick, r.voicePick())
 				}
 
 			case wRecord:

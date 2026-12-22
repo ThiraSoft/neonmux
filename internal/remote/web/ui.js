@@ -56,7 +56,7 @@ export function renderMachines(list, { onOpen, onForget, onDetails }) {
     const txt = el('div', 'txt');
     txt.append(el('div', 'name', m.name || '?'), el('div', 'sub', (m.addrs || []).join('  ')));
     row.append(txt);
-    const info = el('button', 'info', 'ⓘ');
+    const info = el('button', 'info');
     info.type = 'button';
     info.setAttribute('aria-label', 'Details');
     info.addEventListener('click', e => { e.stopPropagation(); onDetails(m); });

@@ -448,3 +448,35 @@ func TestVoiceStop(t *testing.T) {
 	// The follower hushed: it is what sends the stop.
 	readUntil(t, c, wVoiceStop, wError)
 }
+
+// lightSpeech is a voice service with a second voice.
+type lightSpeech struct {
+	*recordSpeech
+	light atomic.Bool
+}
+
+func (s *lightSpeech) HasLight() bool         { return true }
+func (s *lightSpeech) Light() bool            { return s.light.Load() }
+func (s *lightSpeech) SetLight(on bool) error { s.light.Store(on); return nil }
+
+// The phone switches the machine's voice and is told the one in use; with a
+// single voice, it is told of none.
+func TestVoicePick(t *testing.T) {
+	t.Parallel()
+	g := newVoiceRig(t)
+	if m := g.r.authedMsg("d", "r", time.Now()); m.Voice != nil {
+		t.Fatalf("one voice, yet Authed says %+v", m.Voice)
+	}
+	svc := &lightSpeech{recordSpeech: g.svc}
+	g.r.voiceSvc = svc
+	c := g.connect(t)
+	c.writeMsg(t, wVoicePick, VoicePickMsg{Light: true})
+	var m VoicePickMsg
+	json.Unmarshal(readUntil(t, c, wVoicePick, wError), &m)
+	if !m.Light || !svc.Light() {
+		t.Fatalf("answered %+v, service light %v", m, svc.Light())
+	}
+	if a := g.r.authedMsg("d", "r", time.Now()); a.Voice == nil || !a.Voice.Light {
+		t.Fatalf("Authed says %+v", a.Voice)
+	}
+}

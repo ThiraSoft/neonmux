@@ -52,6 +52,7 @@ const (
 	wAudio          uint8 = 38 // daemon -> phone: speech to play
 	wVoiceStop      uint8 = 39 // daemon -> phone: stop playing, drop what is queued
 	wVoiceStatus    uint8 = 40 // daemon -> phone: the line under the microphone
+	wVoicePick      uint8 = 41 // both ways: the machine's voice, usual or light
 )
 
 // wireProto is the protocol version sent in Challenge and version.json.
@@ -337,6 +338,14 @@ type AuthedMsg struct {
 	Addrs    []string    `json:"addrs,omitempty"` // where the machine listens now
 	Themes   []ThemeInfo `json:"themes"`          // what SetTheme accepts
 	Push     bool        `json:"push"`            // the machine takes PushSub
+	// Voice is the machine's voice now, when it has two; nil otherwise.
+	Voice *VoicePickMsg `json:"voice,omitempty"`
+}
+
+// VoicePickMsg chooses the light voice or the usual one, for the whole
+// machine; the daemon answers with the voice it now has.
+type VoicePickMsg struct {
+	Light bool `json:"light"`
 }
 
 // ThemeInfo names one of neonmux's themes for the phone's picker.

@@ -78,11 +78,12 @@ Pairing again is not the answer, the passkey still works. The app keeps trying o
 
 ## Car mode
 
-In the reading view, the car button turns the phone into something you can use without reading: the screen stays on, the text gets bigger, and a large microphone button sits at the bottom.
+In the reading view, the car button turns the phone into something you can use without reading: the screen stays on, the text gets bigger, and a large microphone button sits at the bottom. The bars on its sides follow the voices, in the two accents of the theme: one when you talk, the other when the agent does.
 
 - **Talking**: a tap on the microphone listens, a second tap sends, `Annuler` drops it. A recording stops by itself after 60 seconds. What was understood shows above the microphone with `Envoyer` and `Annuler`: nothing reaches the agent until you tap `Envoyer`, which writes it to the terminal followed by `enter`, as if you had typed it. Talking again drops it. Tapping the microphone also silences what was being said.
 - **Hearing**: from then on, each new message of the agent is read out loud, sentence by sentence, as it arrives. Code blocks and tables are never read. A tap on the conversation passes the sentence being said; the car button off stops everything.
 - **The other agents**: when an agent in another terminal finishes, fails or starts waiting, a short sentence says so ("golem attend une permission"), between two sentences, never in the middle of one. The agent you talk to is announced too when it waits on a menu, since its menus are not read out; what you say then is not typed, an `enter` could answer the menu, so answer it on the screen.
+- **Light voice**: with `voice_light` set (see [configuration.md](configuration.md)), a button beside the microphone switches between the usual voice (`HD`) and a lighter one (`Légère`). With `voice_light_stt_model` it switches the transcription model too. With gladyss, going light also frees the graphics card.
 - **Dead zones**: the car mode survives a dropped connection for 5 minutes. When the phone is back, it first says what the other agents did meanwhile, in one sentence, then reads the messages that came. Past 5 minutes nothing is caught up.
 - **Leaving the app**: iOS stops a web page's sound when it goes to the background or the screen locks, so the car mode only works with the app on screen.
 

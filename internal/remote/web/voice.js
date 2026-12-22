@@ -15,22 +15,13 @@ const RECORD_SAMPLES = RECORD_RATE * RECORD_MAX_MS / 1000;
 
 // downsample averages f32 (at rate from) down to rate to, as 16-bit samples.
 export function downsample(f32, from, to) {
-  const step = from / to;
-  const n = Math.floor(f32.length / step);
-  const out = new Int16Array(n);
-  for (let i = 0; i < n; i++) {
-    const a = Math.floor(i * step), b = Math.min(f32.length, Math.floor((i + 1) * step));
-    let sum = 0;
-    for (let j = a; j < b; j++) sum += f32[j];
-    const v = Math.round((sum / Math.max(1, b - a)) * 32767);
-    out[i] = Math.max(-32767, Math.min(32767, v));
-  }
-  return out;
+  return new Resampler(from, to).push(f32);
 }
 
-// Resampler is downsample for a stream: pieces of any size go in, and the
-// output is the same samples as downsample over the whole stream. Output i
-// averages the input [floor(i * step), floor((i + 1) * step)); it is made
+// Resampler brings a stream to another rate: pieces of any size go in, and the
+// output is the same samples as for the whole stream at once. Output i averages
+// the input from i * step to (i + 1) * step, a sample cut by an end counting for
+// its part (whole samples only would shake the pitch at 44.1 kHz); it is made
 // once that window has arrived. Below the target rate (step < 1) it
 // interpolates linearly instead.
 export class Resampler {
@@ -60,11 +51,11 @@ export class Resampler {
         const x0 = this.buf[a - this.base], x1 = this.buf[a + 1 - this.base];
         x = x0 + (x1 - x0) * (p - a);
       } else {
-        const a = Math.floor(i * this.step), b = Math.floor((i + 1) * this.step);
+        const a = i * this.step, b = (i + 1) * this.step;
         if (b > this.total) break;
         let sum = 0;
-        for (let j = a; j < b; j++) sum += this.buf[j - this.base];
-        x = sum / Math.max(1, b - a);
+        for (let j = Math.floor(a); j < b; j++) sum += this.buf[j - this.base] * (Math.min(b, j + 1) - Math.max(a, j));
+        x = sum / this.step;
       }
       const v = Math.round(x * 32767);
       out.push(Math.max(-32767, Math.min(32767, v)));
@@ -133,17 +124,59 @@ export function pcmToFloat(bytes) {
   return out;
 }
 
+// Upsampler brings a sentence that comes in pieces to the context's own rate,
+// each piece going on from the last. Left to the browser, every piece is
+// converted alone and the joins click, five times a second.
+export class Upsampler {
+  constructor(from, to) {
+    this.from = from;
+    this.to = to;
+    this.made = 0; // samples given so far
+    this.base = 0; // index in the sentence of buf[0]
+    this.buf = new Float32Array(0); // the last sample received, still needed
+  }
+
+  // push returns what the samples f32 make possible.
+  push(f32) {
+    const buf = new Float32Array(this.buf.length + f32.length);
+    buf.set(this.buf);
+    buf.set(f32, this.buf.length);
+    const { from, to, base } = this;
+    const last = base + buf.length - 1; // needs a neighbour: not reached yet
+    const n = Math.max(0, Math.ceil(last * to / from) - this.made);
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const num = (this.made + i) * from;
+      const at = Math.floor(num / to), t = (num % to) / to;
+      const a = buf[at - base];
+      out[i] = a + (buf[at - base + 1] - a) * t;
+    }
+    this.made += n;
+    const keep = Math.max(0, Math.min(buf.length - 1, Math.floor(this.made * from / to) - base));
+    this.buf = buf.slice(keep);
+    this.base += keep;
+    return out;
+  }
+}
+
+// LEAD is how long speech waits before it starts from silence, in seconds: the
+// pieces do not come evenly (the voice service pauses about 0.3 s after its
+// first ones, the network adds its own), and without it that is heard as a cut.
+const LEAD = 0.4;
+
 // Player plays the daemon's Audio messages back to back on the context's
 // clock. Each sentence has its seq; stop drops everything received so far.
 export class Player {
   constructor(ctx) {
     this.ctx = ctx;
     this.items = []; // { seq, buf, node, at } scheduled, in order
+    this.up = null; // the Upsampler of the sentence coming
     this.at = 0; // when the last scheduled buffer ends
     this.dropTo = 0; // Audio with a seq up to this one is late: dropped
     this.lastSeq = 0;
     this.ended = new Set(); // sentences whose End came
     this.held = null; // messages kept while the microphone listens
+    this.tap = null; // an AnalyserNode that hears what plays, for the spectrum
   }
 
   // speaking says whether something is playing or scheduled: by the clock,
@@ -159,6 +192,7 @@ export class Player {
   // follower in the daemon) numbers its own from 1.
   reset() {
     this.stop();
+    this.up = null;
     this.dropTo = 0;
     this.lastSeq = 0;
     this.ended.clear();
@@ -172,17 +206,27 @@ export class Player {
     let data;
     try { data = fromB64u(m.data || ''); } catch { return; }
     if (data.length < 2 || !(m.rate > 0)) return;
-    const f = pcmToFloat(data);
-    const buf = this.ctx.createBuffer(1, f.length, m.rate);
+    const rate = this.ctx.sampleRate || m.rate;
+    if (!this.up || this.up.seq !== m.seq || this.up.from !== m.rate) {
+      this.up = new Upsampler(m.rate, rate);
+      this.up.seq = m.seq;
+    }
+    const f = this.up.push(pcmToFloat(data));
+    if (!f.length) return;
+    const buf = this.ctx.createBuffer(1, f.length, rate);
     buf.copyToChannel(f, 0);
     this.schedule({ seq: m.seq, buf });
   }
 
   schedule(it) {
-    const at = Math.max(this.ctx.currentTime + 0.03, this.at);
+    const now = this.ctx.currentTime;
+    // On a whole sample, or the joins are heard.
+    const rate = this.ctx.sampleRate || 48000;
+    const at = this.at > now ? this.at : Math.ceil((now + LEAD) * rate) / rate;
     const src = this.ctx.createBufferSource();
     src.buffer = it.buf;
     src.connect(this.ctx.destination);
+    if (this.tap) src.connect(this.tap);
     src.onended = () => { this.items = this.items.filter(x => x !== it); };
     src.start(at);
     it.node = src;
@@ -240,6 +284,7 @@ export class Recorder {
     this.ctx = ctx;
     this.stream = null;
     this.node = null;
+    this.tap = null; // an AnalyserNode that hears the microphone
   }
 
   // start calls onSamples(block) with each block of floats the worklet sends.
@@ -254,6 +299,7 @@ export class Recorder {
     this.node = new AudioWorkletNode(this.ctx, 'nmx-capture');
     this.node.port.onmessage = e => onSamples(e.data);
     this.input.connect(this.node);
+    if (this.tap) this.input.connect(this.tap);
     this.node.connect(this.ctx.destination); // silent: pulls the worklet
   }
 

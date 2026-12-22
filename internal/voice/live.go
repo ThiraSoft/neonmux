@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	liveFinalWait = 15 * time.Second // how long Finish waits for the final text
+	liveFinalWait = 15 * time.Second // how long Finish waits for more text, or for the final one
 	liveQueueSize = 256              // pieces of PCM a live transcription may fall behind by
 )
 
@@ -113,7 +114,8 @@ func (l *bufferedLive) Abort() {
 // full duplex request, and the partial texts come back on its response.
 type liveRun struct {
 	g       *httpService
-	wait    time.Duration // how long Finish waits for the final text
+	wait    time.Duration // how long Finish waits for more text
+	heard   chan struct{} // some text came
 	partial func(text string)
 	queue   chan []byte        // PCM waiting to be written to the request body
 	pr      *io.PipeReader     // the request body
@@ -143,6 +145,7 @@ func (g *httpService) TranscribeLive(ctx context.Context, rate int, partial func
 	l := &liveRun{
 		g:       g,
 		wait:    g.finalWait,
+		heard:   make(chan struct{}, 1),
 		partial: partial,
 		queue:   make(chan []byte, liveQueueSize),
 		pr:      pr,
@@ -181,12 +184,17 @@ func (l *liveRun) Finish(ctx context.Context) (string, error) {
 	l.closeQueue()
 	timer := time.NewTimer(l.wait)
 	defer timer.Stop()
-	select {
-	case <-l.done:
-	case <-ctx.Done():
-		return "", fmt.Errorf("voice service: %w", ctx.Err())
-	case <-timer.C:
-		return "", fmt.Errorf("voice service: no final text after %v", l.wait)
+	for waiting := true; waiting; {
+		select {
+		case <-l.done:
+			waiting = false
+		case <-l.heard:
+			timer.Reset(l.wait) // behind the voice, and still catching up
+		case <-ctx.Done():
+			return "", fmt.Errorf("voice service: %w", ctx.Err())
+		case <-timer.C:
+			return "", fmt.Errorf("voice service: no more text after %v", l.wait)
+		}
 	}
 	l.mu.Lock()
 	failed := l.failed
@@ -241,7 +249,7 @@ func (l *liveRun) read(ctx context.Context, rate int) {
 
 // stream does the request and reads its NDJSON response until the final line.
 func (l *liveRun) stream(ctx context.Context, rate int) (string, error) {
-	path := "/v1/audio/transcriptions/stream?rate=" + strconv.Itoa(rate)
+	path := "/v1/audio/transcriptions/stream?rate=" + strconv.Itoa(rate) + "&model=" + url.QueryEscape(l.g.sttModel())
 	req, err := l.g.newRequest(ctx, path, l.pr, "application/octet-stream")
 	if err != nil {
 		return "", err
@@ -272,6 +280,10 @@ func (l *liveRun) stream(ctx context.Context, rate int) (string, error) {
 		}
 		if line.Text != nil {
 			acc.WriteString(*line.Text)
+			select {
+			case l.heard <- struct{}{}:
+			default:
+			}
 			l.emit(acc.String())
 		}
 		if line.Final != nil {

@@ -20,7 +20,7 @@
 <section id="home" class="screen" hidden>
   <header class="bar">
     <h1>neonmux</h1>
-    <button id="home-settings" type="button" class="icon" aria-label="Settings">⚙</button>
+    <button id="home-settings" type="button" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"></path><path d="M16 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"></path></svg></button>
   </header>
   <ul id="machines" class="list"></ul>
   <div class="actions"><button id="pair-btn" type="button" class="primary">Pair a machine</button></div>
@@ -43,7 +43,7 @@
 
 <section id="term" class="screen" hidden>
   <header class="bar">
-    <button id="t-list" type="button" aria-label="Terminals">☰</button>
+    <button id="t-list" type="button" class="icon" aria-label="Terminals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"></path></svg></button>
     <span id="t-dot" class="dot" hidden></span>
     <h1 id="t-title"></h1>
     <span id="t-pos" class="pos" hidden></span>
@@ -105,6 +105,7 @@
     </button>
     <p id="t-car-status" class="car-status" aria-live="polite"></p>
     <div class="car-buttons">
+      <canvas id="t-spectrum" class="spectrum" aria-hidden="true"></canvas>
       <div class="car-left">
         <button id="t-mic-cancel" type="button" class="mic-cancel" aria-label="Annuler" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
@@ -121,6 +122,7 @@
         </svg>
       </button>
       <div class="car-right">
+        <button id="t-voice" type="button" class="voice-pick" hidden></button>
       </div>
     </div>
   </div>
@@ -161,7 +163,7 @@
   <div class="panel">
     <header class="bar">
       <h1 id="schedule-title">Schedule command</h1>
-      <button id="schedule-close" type="button" class="icon" aria-label="Close">✕</button>
+      <button id="schedule-close" type="button" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
     </header>
     <div id="schedule-limit-box" class="schedule-limit-box" hidden>
       <div class="schedule-limit-top">
@@ -208,8 +210,8 @@
     <header class="bar">
       <button id="sheet-machines" type="button">Machines</button>
       <h1 id="sheet-title"></h1>
-      <button id="sheet-settings" type="button" class="icon" aria-label="Settings">⚙</button>
-      <button id="sheet-close" type="button" class="icon" aria-label="Close">✕</button>
+      <button id="sheet-settings" type="button" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"></path><path d="M16 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"></path></svg></button>
+      <button id="sheet-close" type="button" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
     </header>
     <ul id="sessions" class="list"></ul>
   </div>
@@ -219,7 +221,7 @@
   <div class="panel">
     <header class="bar">
       <h1>Settings</h1>
-      <button id="settings-close" type="button" class="icon" aria-label="Close">✕</button>
+      <button id="settings-close" type="button" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
     </header>
     <div id="theme-row" class="theme-row" hidden>
       <label for="sheet-theme">Theme</label>
@@ -249,7 +251,7 @@
   <div class="panel">
     <header class="bar">
       <h1 id="mdetail-title"></h1>
-      <button id="mdetail-close" type="button" class="icon" aria-label="Close">✕</button>
+      <button id="mdetail-close" type="button" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
     </header>
     <dl id="mdetail-rows" class="details"></dl>
     <div class="actions">

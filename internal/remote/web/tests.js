@@ -14,7 +14,8 @@ import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnde
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
-import { downsample, pcmToFloat, Player, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, partialShown, hasSound, carPhase } from './voice.js';
+import { bandBins, follow, drop } from './spectrum.js';
+import { downsample, pcmToFloat, Player, Upsampler, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, partialShown, hasSound, carPhase } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -803,6 +804,24 @@ export async function run(log) {
   check('read scale clamps', readScale(1.6, 1) === 1.6 && readScale(0.85, -1) === 0.85);
   check('read scale bad value', readScale(NaN, 0) === 1 && readScale(undefined, 1) === 1.15);
   check('downsample 48k to 16k', downsample(new Float32Array([0, .5, 1, -1, -1, -1]), 48000, 16000).join() === '16384,-32767');
+  {
+    const bins = bandBins(18, 48000, 2048);
+    check('spectrum: every band has its bins, in order, within the FFT',
+      bins.length === 18 && bins.every(([a, b], i) => a >= 1 && b >= a && b < 1024 && (!i || a >= bins[i - 1][0])), JSON.stringify(bins));
+    check('spectrum: a microphone at 16 kHz stays within its FFT', bandBins(18, 16000, 2048).every(([a, b]) => a <= b && b < 1024));
+    const up = follow(0, 1, 0.03), down = 1 - follow(1, 0, 0.03);
+    check('spectrum: a bar rises faster than it falls, never past its aim', up > down && up < 1 && down > 0);
+    check('spectrum: a peak falls slowly, held up by its bar', drop(1, 0, 0.1) > 0.9 && drop(0.5, 0.8, 0.1) === 0.8 && drop(0.01, 0, 1) === 0);
+  }
+  for (const to of [48000, 44100, 24000, 16000]) {
+    const wave = Float32Array.from({ length: 5000 }, (_, i) => Math.sin(i * 0.1));
+    const whole = new Upsampler(24000, to).push(wave);
+    const u = new Upsampler(24000, to), cut = [];
+    for (const [a, b] of [[0, 1], [1, 700], [700, 703], [703, 5000]]) cut.push(...u.push(wave.slice(a, b)));
+    check(`upsampler to ${to}: the pieces give the same samples as the whole`,
+      Math.abs(whole.length - 4999 * to / 24000) <= 1 && cut.length === whole.length && whole.every((v, i) => v === cut[i]), `${cut.length} ${whole.length}`);
+    check(`upsampler to ${to}: the wave keeps its shape`, whole.every((v, i) => Math.abs(v - Math.sin(i * 24000 / to * 0.1)) < 0.003));
+  }
   check('downsample clips', downsample(new Float32Array([2, 2, 2]), 48000, 16000).join() === '32767');
   check('pcm to float', pcmToFloat(new Uint8Array([0xff, 0x7f, 0x00, 0x80])).join() === String([32767 / 32768, -1]));
   check('pcm to float odd byte', pcmToFloat(new Uint8Array([0, 0, 1])).length === 1);
@@ -822,6 +841,14 @@ export async function run(log) {
     p.reset(); // a new car mode: a new follower counts from 1 again
     p.push({ seq: 1, rate: 24000, data: pcm, end: true });
     check('player: a new car mode plays from seq 1 again', p.items.length === 1, String(p.items.length));
+
+    const g = new Player(ctx);
+    ctx.currentTime = 5;
+    g.push({ seq: 1, rate: 24000, data: pcm });
+    g.push({ seq: 1, rate: 24000, data: pcm });
+    check('player: speech starts with some advance, its pieces back to back',
+      g.items[0].at >= 5.3 && g.items[1].at === g.items[0].at + g.items[0].buf.duration, g.items.map(i => i.at).join());
+    ctx.currentTime = 0;
 
     const q = new Player(ctx);
     q.push({ seq: 1, rate: 24000, data: pcm });
@@ -867,6 +894,13 @@ export async function run(log) {
   }
   {
     // Below 24 kHz (a Bluetooth headset may give 16 kHz) it interpolates.
+    const tone = new Resampler(44100, 24000).push(Float32Array.from({ length: 4410 }, (_, i) => 0.5 * Math.sin(2 * Math.PI * 440 * i / 44100)));
+    // A steady tone satisfies x[i+1] - 2cos(w)x[i] + x[i-1] = 0.
+    const k = 2 * Math.cos(2 * Math.PI * 440 / 24000);
+    let rough = 0;
+    for (let i = 1; i < tone.length - 1; i++) rough = Math.max(rough, Math.abs(tone[i + 1] - k * tone[i] + tone[i - 1]));
+    check('resampler: a tone at 44.1 kHz stays clean', rough < 150, String(rough));
+
     const r = new Resampler(16000, 24000);
     const flat = r.push(new Float32Array(12).fill(0.5));
     check('resampler up keeps a steady level', flat.length >= 16 && flat.every(v => v === 16384), flat.join());

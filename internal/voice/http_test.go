@@ -79,7 +79,7 @@ func TestGladyssTranscribe(t *testing.T) {
 		if string(got) != string(wav) || h.Filename != "voice.wav" {
 			t.Errorf("file %q named %q", got, h.Filename)
 		}
-		if r.FormValue("model") != "stt" {
+		if r.FormValue("model") != "kyutai" {
 			t.Errorf("model %q", r.FormValue("model"))
 		}
 		w.Header().Set("Content-Type", "application/json")

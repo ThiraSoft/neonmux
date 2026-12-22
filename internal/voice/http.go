@@ -66,6 +66,15 @@ type Config struct {
 	STTModel string         // transcription model, "" for the provider's default
 	Options  map[string]any // more fields of the speech request, as they are
 
+	// Light replaces Model, Voice and Options while the file LightFile is
+	// there: a second voice, for when the graphics card is needed elsewhere.
+	// The file is read at each sentence, so the daemon and the window follow
+	// one choice. Empty: a single voice.
+	Light     map[string]any
+	LightFile string
+	// LightSTTModel replaces STTModel with the light voice, "" to keep it.
+	LightSTTModel string
+
 	// Timeout is how long speech may give nothing (its headers, then each
 	// piece) before the sentence is given up: a service that hangs must
 	// not hold the queue. It covers loading a model. 0: DefaultTimeout.
@@ -93,7 +102,7 @@ type httpService struct {
 	client    *http.Client
 	cfg       Config
 	stall     time.Duration // a request that gets nothing for that long gives up
-	finalWait time.Duration // how long a live transcription waits for its final text
+	finalWait time.Duration // how long an ended live transcription waits for more text
 }
 
 // newHTTP returns the service of cfg using client for the requests, with
@@ -107,7 +116,7 @@ func newHTTP(cfg Config, client *http.Client) *httpService {
 		cfg.Voice = cmp(cfg.Voice, "alloy")
 		cfg.STTModel = cmp(cfg.STTModel, "whisper-1")
 	} else {
-		cfg.STTModel = cmp(cfg.STTModel, "stt")
+		cfg.STTModel = cmp(cfg.STTModel, "kyutai")
 	}
 	stall := cfg.Timeout
 	if stall <= 0 {
@@ -126,7 +135,11 @@ func cmp(s, def string) string {
 
 // speechBody is the JSON of a speech request for text.
 func (g *httpService) speechBody(text string) ([]byte, error) {
+	light := g.Light()
 	req := maps.Clone(g.cfg.Options)
+	if light {
+		req = maps.Clone(g.cfg.Light)
+	}
 	if req == nil {
 		req = map[string]any{}
 	}
@@ -135,10 +148,10 @@ func (g *httpService) speechBody(text string) ([]byte, error) {
 	if g.cfg.Provider == Gladyss {
 		req["stream"] = true
 	}
-	if g.cfg.Model != "" {
+	if g.cfg.Model != "" && !light {
 		req["model"] = g.cfg.Model
 	}
-	if g.cfg.Voice != "" {
+	if g.cfg.Voice != "" && !light {
 		req["voice"] = g.cfg.Voice
 	}
 	return json.Marshal(req)
@@ -240,7 +253,7 @@ func (g *httpService) Transcribe(ctx context.Context, wav []byte) (string, error
 	if _, err := fw.Write(wav); err != nil {
 		return "", err
 	}
-	if err := mw.WriteField("model", g.cfg.STTModel); err != nil {
+	if err := mw.WriteField("model", g.sttModel()); err != nil {
 		return "", err
 	}
 	if err := mw.Close(); err != nil {

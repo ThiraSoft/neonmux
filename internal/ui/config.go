@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThiraSoft/neonmux/internal/server"
 	"github.com/ThiraSoft/neonmux/internal/voice"
 
 	"github.com/ThiraSoft/neonmux/internal/theme"
@@ -76,7 +77,9 @@ type Config struct {
 	VoiceName      string         `json:"voice_name"`
 	VoiceSTTModel  string         `json:"voice_stt_model"`
 	VoiceOptions   map[string]any `json:"voice_options"`
-	VoiceTimeout   float64        `json:"voice_timeout"` // seconds, 0 for the default
+	VoiceLight     map[string]any `json:"voice_light"`           // the second voice, instead of voice_model, voice_name and voice_options
+	VoiceLightSTT  string         `json:"voice_light_stt_model"` // the transcription model that goes with it
+	VoiceTimeout   float64        `json:"voice_timeout"`         // seconds, 0 for the default
 }
 
 // DefaultConfig returns the default settings.
@@ -122,6 +125,7 @@ func DefaultConfig() Config {
 		VoiceURL:       "http://127.0.0.1:8420",
 		VoiceProvider:  voice.Gladyss,
 		VoiceOptions:   map[string]any{},
+		VoiceLight:     map[string]any{},
 	}
 }
 
@@ -309,7 +313,12 @@ func (c Config) Voice() voice.Config {
 		Voice:    c.VoiceName,
 		STTModel: c.VoiceSTTModel,
 		Options:  c.VoiceOptions,
-		Timeout:  time.Duration(c.VoiceTimeout * float64(time.Second)),
+		Light:    c.VoiceLight,
+
+		LightSTTModel: c.VoiceLightSTT,
+		// One file for the daemon (the phone) and the window.
+		LightFile: filepath.Join(server.StateDir(), "voice-light"),
+		Timeout:   time.Duration(c.VoiceTimeout * float64(time.Second)),
 	}
 	if c.VoiceAPIKeyEnv != "" {
 		v.APIKey = os.Getenv(c.VoiceAPIKeyEnv)

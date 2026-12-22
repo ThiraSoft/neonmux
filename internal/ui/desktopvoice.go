@@ -55,13 +55,8 @@ func (a *App) togglePaneSpeech() {
 		a.toast("TTS unavailable: no sound or no voice_url", a.theme.Warn)
 		return
 	}
-	if a.tts.svc == nil {
-		svc, err := voice.New(a.cfg.Voice())
-		if err != nil {
-			a.toast("TTS: "+err.Error(), a.theme.Warn)
-			return
-		}
-		a.tts.svc, a.tts.slot = svc, make(chan struct{}, 1)
+	if !a.openTTS() {
+		return
 	}
 	backend := p.s
 	term := backend.Terminal()
@@ -88,6 +83,43 @@ func (a *App) togglePaneSpeech() {
 		f.Run(voice.PollEvery)
 	}()
 	a.toast("Pane TTS on", a.theme.Accent2)
+}
+
+// openTTS makes the voice service at its first use, and says whether it is there.
+func (a *App) openTTS() bool {
+	if a.tts.svc != nil {
+		return true
+	}
+	svc, err := voice.New(a.cfg.Voice())
+	if err != nil {
+		a.toast("TTS: "+err.Error(), a.theme.Warn)
+		return false
+	}
+	a.tts.svc, a.tts.slot = svc, make(chan struct{}, 1)
+	return true
+}
+
+// toggleLightVoice switches the machine between its two voices, the phone's
+// car mode included.
+func (a *App) toggleLightVoice() {
+	if !a.openTTS() {
+		return
+	}
+	sw, ok := a.tts.svc.(voice.Switcher)
+	if !ok || !sw.HasLight() {
+		a.toast("No light voice: set voice_light in the config", a.theme.Warn)
+		return
+	}
+	light := !sw.Light()
+	if err := sw.SetLight(light); err != nil {
+		a.toast("TTS: "+err.Error(), a.theme.Warn)
+		return
+	}
+	if light {
+		a.toast("Light voice, the graphics card is freed", a.theme.Accent2)
+	} else {
+		a.toast("Usual voice", a.theme.Accent2)
+	}
 }
 
 // toggleSpeechMute silences every pane's speech, or lets it speak again.
