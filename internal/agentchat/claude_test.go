@@ -609,3 +609,48 @@ func TestClaudeChatTranscriptLater(t *testing.T) {
 		t.Fatalf("entries %+v, changed %v", list, changed)
 	}
 }
+
+// A conversation sent to the background goes on in another process, which has
+// its own session: the pane's process only names the job. The phone follows
+// it there, and comes back when the pane's process has a session of its own.
+func TestClaudeChatParked(t *testing.T) {
+	f := newChatFixture(t)
+	c := newClaudeChat(f.home, 4242)
+	entriesOf(t, c)
+
+	f.write("projects/-x/0064275a-9e68.jsonl", []byte(userLine("j1", "in the background")))
+	f.write("sessions/4243.json", []byte(`{"pid":4243,"sessionId":"0064275a-9e68","jobId":"0064275a"}`))
+	f.write("sessions/4244.json", []byte(`{"pid":4244,"sessionId":"652a447f-0ec8","jobId":"652a447f"}`))
+	f.write("sessions/4245.json", []byte(`not json`))
+	f.write("sessions/4242.json", []byte(`{"pid":4242,"sessionId":"S1","parkedJobId":"0064275a"}`))
+	list, changed := entriesOf(t, c)
+	if !changed || len(list) != 1 || list[0].Text != "in the background" {
+		t.Fatalf("parked: changed %v, entries %+v", changed, list)
+	}
+	f.append("0064275a-9e68", assistantLine("j2", "answered there"))
+	if list, _ = entriesOf(t, c); len(list) != 2 || list[1].Text != "answered there" {
+		t.Fatalf("parked, one more message: %+v", list)
+	}
+
+	// The job's process is gone: its conversation stays on the phone.
+	if err := os.Remove(filepath.Join(f.home, "sessions", "4243.json")); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ = entriesOf(t, c); len(list) != 2 {
+		t.Fatalf("job over: %+v", list)
+	}
+
+	f.writeSession("S1")
+	if list, _ = entriesOf(t, c); len(list) == 0 || list[0].ID == "j1" {
+		t.Fatalf("back to the pane's own session: %+v", list)
+	}
+}
+
+// A job nothing is known of leaves the pane's own conversation.
+func TestClaudeChatParkedUnknown(t *testing.T) {
+	f := newChatFixture(t)
+	f.write("sessions/4242.json", []byte(`{"pid":4242,"sessionId":"S1","parkedJobId":"ffffffff"}`))
+	if list, _ := entriesOf(t, newClaudeChat(f.home, 4242)); len(list) == 0 {
+		t.Fatal("no entries")
+	}
+}

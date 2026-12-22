@@ -23,6 +23,10 @@ import (
 type claudeSession struct {
 	SessionID  string `json:"sessionId"`
 	Transcript string `json:"transcript"`
+	// A conversation sent to the background goes on in another process: the
+	// pane's names the job in ParkedJobID, the job's own file in JobID.
+	JobID       string `json:"jobId"`
+	ParkedJobID string `json:"parkedJobId"`
 }
 
 // claudeLine is one line of a transcript, trimmed to what the phone shows.
@@ -131,7 +135,34 @@ func (c *claudeChat) currentSession() (claudeSession, error) {
 	if s.SessionID == "" {
 		return s, errors.New("claude session: no sessionId")
 	}
+	if s.ParkedJobID != "" {
+		if id := c.jobSession(s.ParkedJobID); id != "" {
+			return claudeSession{SessionID: id}, nil
+		}
+	}
 	return s, nil
+}
+
+// jobSession returns the session of a background job: the one its process
+// runs now, else, that process gone, the transcript the job was named after
+// (a job's name is the start of its first session). "" when neither is there.
+func (c *claudeChat) jobSession(job string) string {
+	files, _ := filepath.Glob(filepath.Join(c.home, "sessions", "*.json"))
+	for _, f := range files {
+		var s claudeSession
+		data, err := os.ReadFile(f)
+		if err == nil && json.Unmarshal(data, &s) == nil && s.JobID == job && s.SessionID != "" {
+			return s.SessionID
+		}
+	}
+	if strings.ContainsAny(job, `*?[\/`) {
+		return ""
+	}
+	found, _ := filepath.Glob(filepath.Join(c.home, "projects", "*", job+"-*.jsonl"))
+	if len(found) != 1 {
+		return ""
+	}
+	return strings.TrimSuffix(filepath.Base(found[0]), ".jsonl")
 }
 
 // start follows the transcript of session s from its beginning, dropping
