@@ -115,6 +115,51 @@ export class LiveRecord {
   }
 }
 
+// HUSH_MS without speech, once something was understood, sends the recording.
+export const HUSH_MS = 4000;
+
+// Hush says when a recording is over: words were understood, then neither the
+// microphone's level nor new words showed speech for HUSH_MS. The level alone
+// would take a slammed door for a message; the words alone come late on a busy
+// machine, and would cut someone still talking. It counts in samples received,
+// so a microphone that stalls ends nothing.
+export class Hush {
+  constructor(rate) {
+    this.rate = rate;
+    this.size = Math.round(rate / 20); // a level every 50 ms
+    this.sum = 0;
+    this.fill = 0;
+    this.levels = []; // of the last 3 s: the quietest is the noise around
+    this.at = 0; // samples heard
+    this.last = 0; // where speech was last noticed
+    this.text = '';
+  }
+
+  // words takes the text understood so far.
+  words(text) {
+    text = text.trim();
+    if (!text || text === this.text) return;
+    this.text = text;
+    this.last = this.at;
+  }
+
+  // push takes a block from the microphone and says whether to send now.
+  push(f32) {
+    for (let i = 0; i < f32.length; i++) {
+      this.sum += f32[i] * f32[i];
+      this.at++;
+      if (++this.fill < this.size) continue;
+      const level = Math.sqrt(this.sum / this.size);
+      this.sum = this.fill = 0;
+      this.levels.push(level);
+      if (this.levels.length > 60) this.levels.shift();
+      // A voice stands well above a steady noise (an engine, a fan).
+      if (level > Math.max(0.001, 3 * Math.min(...this.levels))) this.last = this.at;
+    }
+    return !!this.text && this.at - this.last >= this.rate * HUSH_MS / 1000;
+  }
+}
+
 // pcmToFloat reads 16-bit little-endian samples as floats in [-1, 1).
 export function pcmToFloat(bytes) {
   const n = bytes.length >> 1;
