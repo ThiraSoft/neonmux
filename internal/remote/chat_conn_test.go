@@ -240,3 +240,22 @@ func TestChatAgentRestarted(t *testing.T) {
 		t.Fatalf("after the restart: %+v", m)
 	}
 }
+
+// The usage goes with the chat, and a change of it alone is sent too.
+func TestChatUsage(t *testing.T) {
+	f := newChatFixture(t)
+	_, client := startChatConn(t, f)
+	client.writeMsg(t, wReading, ReadingMsg{Pane: "k1", On: true})
+	if m := readChat(t, client); m.Usage != nil || !m.UsageSetup {
+		t.Fatalf("without the status line: %+v", m)
+	}
+	data := []byte(`{"session_id":"S1","context_window":{"context_window_size":200000,"used_percentage":25},"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":4000000000}}}`)
+	if err := agentchat.SaveClaudeUsage(f.home, data, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m := readChat(t, client)
+	if m.UsageSetup || m.Usage == nil || *m.Usage.ContextLeft != 75 || m.Usage.Windows[0].Used != 12 || len(m.Entries) == 0 {
+		t.Fatalf("with it: %+v", m)
+	}
+	noChatFor(t, client, 1500*time.Millisecond)
+}

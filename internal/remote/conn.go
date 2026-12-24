@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/ThiraSoft/neonmux/internal/agentchat"
 	"github.com/ThiraSoft/neonmux/internal/keys"
 	"github.com/ThiraSoft/neonmux/internal/voice"
+	"github.com/ThiraSoft/neonmux/internal/voicehook"
 	"github.com/ThiraSoft/neonmux/vt"
 )
 
@@ -739,6 +742,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 		chatPid    int // the agent's process the reader follows
 		chatTicker *time.Ticker
 		chatErr    string // the last error sent, so it is not sent twice
+		chatUsage  string // the last usage sent
 	)
 	chatTickCh := func() <-chan time.Time {
 		if chatTicker == nil {
@@ -751,23 +755,27 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 			chatTicker.Stop()
 			chatTicker = nil
 		}
-		chat, chatPane, chatPid, chatErr = nil, "", 0, ""
+		chat, chatPane, chatPid, chatErr, chatUsage = nil, "", 0, "", ""
 	}
 	defer stopChat()
 
-	// sendChatTo writes one Chat of pane, dropping its oldest entries until
-	// the payload fits in a frame. Entries is never null on the wire.
-	sendChatTo := func(pane string, entries []agentchat.Entry, errText string) {
-		m := fitChat(ChatMsg{Pane: pane, Entries: entries, Error: errText})
+	// writeChat writes one Chat, dropping its oldest entries until the
+	// payload fits in a frame. Entries is never null on the wire.
+	writeChat := func(m ChatMsg) {
+		m = fitChat(m)
 		if m.Entries == nil {
 			m.Entries = []agentchat.Entry{}
 		}
 		_ = writeFrame(rw, wChat, m)
 	}
 
-	// sendChat writes the entries of the pane being read.
+	// sendChat writes the entries of the pane being read, with the usage its
+	// agent told.
 	sendChat := func(entries []agentchat.Entry, errText string) {
-		sendChatTo(chatPane, entries, errText)
+		m := ChatMsg{Pane: chatPane, Entries: entries, Error: errText}
+		m.Usage, m.UsageSetup = r.chatUsage(chat, chatPane)
+		chatUsage = usageSig(m.Usage, m.UsageSetup)
+		writeChat(m)
 	}
 
 	// The jobs to come reach the phone when the list changes: one added,
@@ -1077,8 +1085,9 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 			// it): there is nothing more to read, and no one asks again.
 			name := r.host.Foreground(chatPane)
 			if !agentchat.Has(name) {
+				pane := chatPane
 				stopChat()
-				sendChat(nil, "the agent left this pane")
+				writeChat(ChatMsg{Pane: pane, Error: "the agent left this pane"})
 				continue
 			}
 			// The agent was started again in the same pane: a new process,
@@ -1096,7 +1105,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					chatErr = err.Error()
 					sendChat(nil, err.Error())
 				}
-			case changed || chatErr != "":
+			case changed || chatErr != "" || usageSig(r.chatUsage(chat, chatPane)) != chatUsage:
 				chatErr = ""
 				sendChat(list, "")
 			}
@@ -1627,7 +1636,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				name := r.host.Foreground(pane)
 				if !agentchat.Has(name) {
 					// Nothing to follow: say so once, and stay off.
-					sendChatTo(pane, nil, "no readable chat in this pane")
+					writeChat(ChatMsg{Pane: pane, Error: "no readable chat in this pane"})
 					continue
 				}
 				stopChat() // another pane replaces what was read
@@ -1664,8 +1673,23 @@ func fitChat(m ChatMsg) ChatMsg {
 	return m
 }
 
+// chatUsage is the usage told by the agent that chat follows in pane, nil for
+// none; setup says that Claude Code was not set up to tell it.
+func (r *Remote) chatUsage(chat agentchat.Source, pane string) (u *agentchat.Usage, setup bool) {
+	u = agentchat.UsageOf(chat, time.Now())
+	setup = u == nil && r.host.Foreground(pane) == "claude" &&
+		!voicehook.StatusInstalled(filepath.Join(r.chatDirs.Claude, "settings.json"))
+	return u, setup
+}
+
+// usageSig tells two usages apart.
+func usageSig(u *agentchat.Usage, setup bool) string {
+	b, _ := json.Marshal(u)
+	return fmt.Sprint(string(b), setup)
+}
+
 // chatJSON is m as it goes on the wire; an entry list left empty stays null,
-// which sendChatTo turns into [] before writing.
+// which writeChat turns into [] before writing.
 func chatJSON(m ChatMsg) []byte {
 	b, err := json.Marshal(m)
 	if err != nil {

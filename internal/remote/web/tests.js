@@ -12,7 +12,7 @@ import { signThenSend } from './deliver.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails, ago } from './machines.js';
 import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnder, fitPan, selectedLines } from './term.js';
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
-import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
+import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, usageView, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
 import { bandBins, follow, drop } from './spectrum.js';
 import { downsample, pcmToFloat, Player, Upsampler, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, hushed, HUSH_MS, partialShown, hasSound, carPhase } from './voice.js';
@@ -751,6 +751,13 @@ export async function run(log) {
       { role: 'user', id: '1', text: 'go' }, { role: 'tool', id: '2', names: ['Read', 'Bash'] },
       { role: 'assistant', id: '4', text: 'done' }, { role: 'tool', id: '5', names: ['Edit'] },
     ]), JSON.stringify(blocks));
+    const u = usageView({ context_left: 71.6, context_size: 1000000, at: 400, windows: [
+      { minutes: 300, used: 12.4, resets_at: 4600 }, { minutes: 10080, used: 81, resets_at: 1000 + 3 * 86400 }] }, false, 1000);
+    check('usage: the corner shows the most used limit', u.pill === '81%' && u.level === 'warn' && u.note === 'Limits as told 10m ago', JSON.stringify(u));
+    check('usage: one row each', same(u.rows.map(r => [r.name, r.value, r.sub]), [
+      ['Context window', '72% left', 'of 1M tokens'], ['5 hours', '12% used', 'resets in 1h'], ['Week', '81% used', 'resets in 3 days']]), JSON.stringify(u.rows));
+    check('usage: context alone, nothing, not set up', usageView({ context_left: 40 }, false, 0).pill === 'ctx 60%' &&
+      usageView(undefined, false, 0) === null && usageView({}, false, 0) === null && usageView(null, true, 0).setup === true);
     const q = chatBlocks([{ id: 'q', role: 'user', text: 'wait', queued: true }, { id: 'a', role: 'assistant', text: 'x', queued: true }]);
     check('reading: a queued user message stays queued, nothing else does', same(q, [
       { role: 'user', id: 'q', text: 'wait', queued: true }, { role: 'assistant', id: 'a', text: 'x' },

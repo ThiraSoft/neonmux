@@ -22,6 +22,7 @@ type codexChat struct {
 	indexSize int64
 	names     map[string]string
 	thread    string
+	usage     Usage // of thread, as last written
 }
 
 // newCodexChat returns the reader of a Codex TUI whose terminal title is
@@ -95,6 +96,7 @@ func (c *codexChat) Entries() ([]Entry, bool, error) {
 		}
 		c.chatTail = chatTail{path: paths[0]}
 		c.thread = id
+		c.usage = Usage{}
 	}
 	changed, err := c.readNew(c.parseLine)
 	return c.list, changed || switched, err
@@ -140,6 +142,9 @@ func (c *codexChat) parseLine(line []byte, offset int64) bool {
 	}
 	role, body := "", p.Message
 	switch p.Type {
+	case "token_count":
+		c.usage.addCodex(line)
+		return false
 	case "user_message":
 		role = "user"
 	case "agent_message":

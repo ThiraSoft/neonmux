@@ -386,6 +386,37 @@ button:active { filter: brightness(1.3); }
 .chat th { font-weight: 600; color: var(--text-2); }
 #band.reading .to-bottom { z-index: 3; }
 
+/* The usage of the agent's account, in the corner the thread leaves free
+   under its last line; the button is larger than what shows. */
+.usage-pill {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  bottom: 0;
+  min-width: 44px;
+  height: 48px;
+  padding: 10px 12px 12px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.usage-pill span { display: block; padding: 6px 9px; border: 1px solid var(--soft); border-radius: 13px; background: var(--panel); color: var(--text-2); }
+.usage-pill.warn span { color: var(--warn); }
+.usage-pill.ko span { color: var(--ko); border-color: var(--ko); }
+#band.veiled .usage-pill, #band.offline .usage-pill { display: none; }
+.usage-rows { padding: 4px 18px 22px; }
+.usage-row { padding: 12px 0; }
+.usage-head { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-bar { height: 6px; margin: 8px 0 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.usage-bar i { display: block; height: 100%; border-radius: 3px; background: var(--cyan); }
+.usage-row.warn .usage-bar i { background: var(--warn); }
+.usage-row.ko .usage-bar i { background: var(--ko); }
+.usage-rows .sub, .usage-rows .hint { margin: 0; }
+.usage-rows code { display: block; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--panel); font: 13px/1.4 var(--mono); user-select: text; -webkit-user-select: text; }
+
 /* ---- the car mode: bigger text, a big microphone at the bottom, in place
    of the keys and the input (the terminal or the reading view above). */
 #term.car { --car-scale: 1.3; }

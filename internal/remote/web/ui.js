@@ -281,6 +281,52 @@ export function chatBlocks(entries) {
   return out;
 }
 
+const pct = n => Math.round(Math.max(0, Math.min(100, n)));
+const usageLevel = used => (used >= 90 ? 'ko' : used >= 75 ? 'warn' : '');
+
+// windowName names a usage limit after its length in minutes.
+function windowName(min) {
+  if (min === 10080) return 'Week';
+  if (min % 1440 === 0) return `${min / 1440} days`;
+  return min % 60 === 0 ? `${min / 60} hours` : `${min} minutes`;
+}
+
+// usageView is what the reading view shows of the agent's usage (a Chat's
+// usage and usage_setup) at now, in seconds: the corner's text, the most used
+// of the account's limits, and one row per limit. null: nothing to show.
+export function usageView(usage, setup, now) {
+  if (setup) return { pill: '%', level: '', rows: [], setup: true, note: '' };
+  if (!usage || typeof usage !== 'object') return null;
+  const num = v => typeof v === 'number' && Number.isFinite(v);
+  const rows = [];
+  if (num(usage.context_left)) {
+    const left = pct(usage.context_left);
+    const size = num(usage.context_size) && usage.context_size > 0 ? usage.context_size : 0;
+    rows.push({
+      name: 'Context window', value: `${left}% left`, used: 100 - left, bar: left, level: usageLevel(100 - left),
+      sub: size ? `of ${size >= 1e6 ? +(size / 1e6).toFixed(1) + 'M' : Math.round(size / 1000) + 'k'} tokens` : '',
+    });
+  }
+  const wins = (Array.isArray(usage.windows) ? usage.windows : []).filter(w => w && num(w.used) && num(w.minutes));
+  for (const w of wins) {
+    const used = pct(w.used);
+    const left = num(w.resets_at) ? w.resets_at - now : 0;
+    rows.push({
+      name: windowName(w.minutes), value: `${used}% used`, used, bar: used, level: usageLevel(used),
+      sub: left > 0 ? `resets in ${left >= 172800 ? Math.floor(left / 86400) + ' days' : fmtIn(left)}` : 'window over, nothing used since',
+    });
+  }
+  if (!rows.length) return null;
+  const top = wins.length ? Math.max(...wins.map(w => pct(w.used))) : null;
+  const age = wins.length && num(usage.at) && usage.at > 0 ? now - usage.at : 0;
+  return {
+    pill: top === null ? `ctx ${rows[0].used}%` : `${top}%`,
+    level: usageLevel(top === null ? rows[0].used : top),
+    rows, setup: false,
+    note: age >= 60 ? `Limits as told ${fmtIn(age)} ago` : '',
+  };
+}
+
 export function appLabel(app) {
   return { claude: 'Claude', agy: 'Antigravity' }[app] || 'Agent';
 }

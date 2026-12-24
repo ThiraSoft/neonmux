@@ -152,6 +152,8 @@ func main() {
 			return
 		case voicehook.Arg:
 			os.Exit(voiceHookCommand(os.Args[2:]))
+		case voicehook.StatusArg:
+			os.Exit(statusLineCommand(os.Args[2:]))
 		case "capture", "send-keys":
 			// After the case above, since restart falls through into it.
 			os.Exit(paneCommand(cmd, os.Args[2:]))

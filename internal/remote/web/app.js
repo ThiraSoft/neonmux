@@ -12,7 +12,7 @@ import * as store from './store.js';
 import { Player, Recorder, audioSession, Awake, LiveRecord, hushed, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
 import { Spectrum } from './spectrum.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
-import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, readScale } from './ui.js';
+import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, usageView, readScale } from './ui.js';
 
 const RESUME_WINDOW = 5 * 60 * 1000 - 15000; // resume.go: 5 min after the last disconnect
 const RESUME_LIFE = 12 * 3600 * 1000 - 60000; // resume.go: 12 h after issue
@@ -389,6 +389,9 @@ function stopReading(tell = true) {
   if (!S.reading) return;
   if (tell && S.conn) send(T.Reading, { pane: S.reading, on: false });
   S.reading = null;
+  S.usage = null;
+  S.usageSetup = false;
+  showUsage();
   $('t-chat').hidden = true;
   $('t-chat').replaceChildren();
   $('band').classList.remove('reading');
@@ -728,8 +731,47 @@ function copyIcon() {
   return svg;
 }
 
+// showUsage puts the most used limit of the agent's account in the corner of
+// the reading view, and the detail in the sheet it opens.
+function showUsage() {
+  const v = S.reading ? usageView(S.usage, S.usageSetup, Date.now() / 1000) : null;
+  const pill = $('t-usage');
+  pill.hidden = !v;
+  if (!v) {
+    $('usage-sheet').hidden = true;
+    return;
+  }
+  const make = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  };
+  pill.className = 'usage-pill ' + v.level;
+  pill.setAttribute('aria-label', v.setup ? 'Usage, not set up' : `Usage ${v.pill}`);
+  pill.replaceChildren(make('span', '', v.pill));
+  const rows = v.rows.map(r => {
+    const row = make('div', 'usage-row ' + r.level);
+    const head = make('div', 'usage-head');
+    head.append(make('span', '', r.name), make('span', '', r.value));
+    const bar = make('div', 'usage-bar');
+    const fill = make('i', '');
+    fill.style.width = r.bar + '%';
+    bar.append(fill);
+    row.append(head, bar);
+    if (r.sub) row.append(make('p', 'sub', r.sub));
+    return row;
+  });
+  if (v.note) rows.push(make('p', 'hint', v.note));
+  if (v.setup) rows.push(make('p', '', 'Claude Code only tells its usage to its status line. Run this once on the machine:'), make('code', '', 'neonmux status-line install'));
+  $('usage-rows').replaceChildren(...rows);
+}
+
 async function showChat(msg) {
   if (!S.reading || !msg || msg.pane !== S.reading) return;
+  S.usage = msg.usage || null;
+  S.usageSetup = msg.usage_setup === true;
+  showUsage();
   mdLoad = mdLoad || import('./md.js');
   let md;
   try {
@@ -1880,6 +1922,14 @@ const KEYS = { enter: 'enter', esc: 'escape', tab: 'tab', ctrlc: 'ctrl+c', left:
 function wireUI() {
   $('home-settings').addEventListener('click', openSettings);
   $('sheet-settings').addEventListener('click', openSettings);
+  $('t-usage').addEventListener('click', () => {
+    showUsage(); // the times left, as of now
+    $('usage-sheet').hidden = $('t-usage').hidden;
+  });
+  $('usage-close').addEventListener('click', () => { $('usage-sheet').hidden = true; });
+  $('usage-sheet').addEventListener('click', e => {
+    if (e.target === $('usage-sheet')) $('usage-sheet').hidden = true;
+  });
   $('settings-close').addEventListener('click', () => { $('settings').hidden = true; });
   $('settings-push').addEventListener('change', e => pushToggle(e.target.checked));
   $('t-conn-home').addEventListener('click', goHome);

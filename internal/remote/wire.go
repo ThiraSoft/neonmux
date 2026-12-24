@@ -196,6 +196,10 @@ type ChatMsg struct {
 	Pane    string            `json:"pane"`
 	Entries []agentchat.Entry `json:"entries"`
 	Error   string            `json:"error,omitempty"`
+	Usage   *agentchat.Usage  `json:"usage,omitempty"` // what the agent told of its limits
+	// UsageSetup: Claude Code tells its usage only once `neonmux status-line
+	// install` was run on the machine, and it was not.
+	UsageSetup bool `json:"usage_setup,omitempty"`
 }
 
 // VoiceMsg turns the car mode of the phone on (or moves it to Pane) or off;
