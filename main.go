@@ -310,7 +310,12 @@ func main() {
 	ebiten.SetScreenClearedEveryFrame(false)
 	fx.Enable()
 
-	if err := ebiten.RunGameWithOptions(app, &ebiten.RunGameOptions{SingleThread: true}); err != nil {
+	if err := ebiten.RunGameWithOptions(app, &ebiten.RunGameOptions{
+		SingleThread: true,
+		// The name in neonmux.desktop: the desktop ties the window to its icon by it.
+		X11ClassName:    "neonmux",
+		X11InstanceName: "neonmux",
+	}); err != nil {
 		fmt.Fprintln(os.Stderr, "neonmux:", err)
 		os.Exit(1)
 	}
