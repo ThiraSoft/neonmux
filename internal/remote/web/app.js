@@ -1952,6 +1952,7 @@ function wireUI() {
   // The band's gestures cancel its touches: the button keeps its own.
   for (const ev of ['touchstart', 'touchmove', 'touchend']) {
     $('t-bottom').addEventListener(ev, e => e.stopPropagation());
+    $('t-usage').addEventListener(ev, e => e.stopPropagation());
   }
   // The microphone is held down in a car: the band's long press (select
   // and copy) must not see it.
