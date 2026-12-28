@@ -125,6 +125,52 @@ export function hushed(msg) {
   return typeof msg.text === 'string' && !!msg.text.trim() && msg.silence >= HUSH_MS;
 }
 
+// QUIET_MS without a voice ends the recording on the phone itself. Longer
+// than HUSH_MS: the daemon, which knows words from noise, goes first; this is
+// for when it cannot be heard.
+export const QUIET_MS = 5000;
+
+const QUIET_FRAME_MS = 50;
+const QUIET_FLOOR = 100;       // frames the background noise is taken from (5 s)
+const QUIET_RATIO = 2.5;       // a voice is this much louder than the noise
+const QUIET_LEVEL = 0.004;     // and at least this loud
+const QUIET_SKIP = 8;          // frames ignored first: the sound of the opening
+const QUIET_VOICE = 3;         // frames in a row that make a voice, not a click
+
+// Quiet follows the level of the microphone (at rate) and says when a voice
+// was heard, then nothing for QUIET_MS. Loud, uneven noise can keep it from
+// ever saying so.
+export class Quiet {
+  constructor(rate) {
+    this.size = Math.round(rate * QUIET_FRAME_MS / 1000);
+    this.sum = 0;
+    this.n = 0;
+    this.frames = 0;
+    this.levels = [];  // of the last QUIET_FLOOR frames
+    this.run = 0;      // loud frames in a row
+    this.voice = -1;   // the last frame with a voice
+  }
+
+  // push takes a block of samples; true: the recording is over.
+  push(f32) {
+    for (let i = 0; i < f32.length; i++) {
+      this.sum += f32[i] * f32[i];
+      if (++this.n === this.size) this.frame(Math.sqrt(this.sum / this.n));
+    }
+    return this.voice >= 0 && (this.frames - this.voice) * QUIET_FRAME_MS >= QUIET_MS;
+  }
+
+  frame(level) {
+    this.sum = this.n = 0;
+    if (++this.frames <= QUIET_SKIP) return;
+    this.levels.push(level);
+    if (this.levels.length > QUIET_FLOOR) this.levels.shift();
+    const loud = level > QUIET_LEVEL && level > QUIET_RATIO * Math.min(...this.levels);
+    this.run = loud ? this.run + 1 : 0;
+    if (this.run >= QUIET_VOICE) this.voice = this.frames;
+  }
+}
+
 // pcmToFloat reads 16-bit little-endian samples as floats in [-1, 1).
 export function pcmToFloat(bytes) {
   const n = bytes.length >> 1;
@@ -286,6 +332,170 @@ export class Player {
 // sound, the call icon on the volume. Other browsers: nothing to do.
 export function audioSession(type) {
   try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* refused: keep the current one */ }
+}
+
+// CHIMES are the notes (Hz) that tell the state of the microphone without the
+// screen: it hears you, it closed and the message goes, nothing was sent; and
+// without network, it closed and the message is kept, the kept message went.
+export const CHIMES = {
+  open: [660, 990], close: [990, 660], failed: [220, 220],
+  kept: [990, 660, 440], sent: [660, 880, 1320],
+};
+
+// chime plays one of them on ctx.
+export function chime(ctx, name) {
+  if (!ctx || ctx.state !== 'running') return;
+  let at = ctx.currentTime + 0.02;
+  for (const f of CHIMES[name]) {
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.frequency.value = f;
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(0.25, at + 0.01);
+    gain.gain.setValueAtTime(0.25, at + 0.07);
+    gain.gain.linearRampToValueAtTime(0, at + 0.09);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(at);
+    osc.stop(at + 0.1);
+    at += 0.09;
+  }
+}
+
+// KEEP_MS is how long a message waits for the network: older, it would reach
+// an agent that moved on. Shorter than typedKeep in voice.go.
+export const KEEP_MS = 10 * 60000;
+
+// Outbox holds the messages said until the daemon has typed them, in order.
+// An item is { ref, machine, pane, pieces, at } with, as it goes: sent (the
+// number of the recording on the connection of now, 0 when it waits), text
+// (what the daemon understood), typing (that text is on its way), begun (the
+// daemon had some of it: it may know the rest) and cut (it lost a connection
+// on its way).
+export class Outbox {
+  constructor() { this.items = []; }
+
+  add(it) { this.items.push(it); }
+  has(it) { return this.items.includes(it); }
+  remove(it) { this.items = this.items.filter(x => x !== it); }
+  clear() { this.items = []; }
+
+  // cut: the connection is gone, with the answers it owed.
+  cut() {
+    for (const it of this.items) if (it.sent || it.typing) { it.sent = 0; it.typing = false; it.cut = true; }
+  }
+
+  // busy says whether the daemon owes the text of a recording.
+  busy() { return this.items.some(it => it.sent && !it.text); }
+
+  // expire drops the messages too old to be sent, and counts them.
+  expire(now) {
+    const n = this.items.length;
+    this.items = this.items.filter(it => it.sent || it.typing || now - it.at < KEEP_MS);
+    return n - this.items.length;
+  }
+
+  // next is the message to send now to pane, null if there is none or one is
+  // on its way: they arrive in the order they were said.
+  next(machine, pane) {
+    const it = this.items.find(x => x.machine === machine && x.pane === pane);
+    if (!it) return null;
+    return (it.text ? it.typing : it.sent) ? null : it;
+  }
+
+  // answered is the item recording id is about. A daemon that does not name
+  // it means the first one on its way.
+  answered(id) {
+    return this.items.find(it => it.sent && !it.text && (!id || it.sent === id)) || null;
+  }
+
+  byRef(ref) { return this.items.find(it => it.ref === ref) || null; }
+}
+
+// silentWav is one second of silence, as a WAV file.
+export function silentWav() {
+  const rate = 8000, bytes = new Uint8Array(44 + rate * 2), v = new DataView(bytes.buffer);
+  const str = (at, s) => { for (let i = 0; i < s.length; i++) bytes[at + i] = s.charCodeAt(i); };
+  str(0, 'RIFF');
+  v.setUint32(4, bytes.length - 8, true);
+  str(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); // size of this block
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  str(36, 'data');
+  v.setUint32(40, rate * 2, true);
+  return bytes;
+}
+
+// PRESS_GAP_MS: a headset may send play and pause for a single press.
+const PRESS_GAP_MS = 400;
+const PRESS_ACTIONS = ['play', 'pause', 'togglemicrophone'];
+
+// HeadsetButton calls onPress for each press on the play/pause button of a
+// headset or a car kit. The system gives that button to the page that plays
+// media, and Web Audio alone does not count: a silent element loops while on.
+export class HeadsetButton {
+  constructor(onPress) {
+    this.onPress = onPress;
+    this.session = navigator.mediaSession || null;
+    this.loop = null;
+    this.active = false;
+    this.last = -Infinity;
+  }
+
+  on() {
+    if (!this.session) return;
+    this.active = true;
+    if (!this.loop) {
+      this.loop = new Audio(URL.createObjectURL(new Blob([silentWav()], { type: 'audio/wav' })));
+      this.loop.loop = true;
+    }
+    if (window.MediaMetadata) this.session.metadata = new MediaMetadata({ title: 'neonmux' });
+    this.handlers(() => this.press());
+    this.keep();
+  }
+
+  off() {
+    if (!this.active) return;
+    this.active = false;
+    this.handlers(null);
+    this.loop.pause();
+    this.session.metadata = null;
+    this.session.playbackState = 'none';
+  }
+
+  handlers(fn) {
+    for (const a of PRESS_ACTIONS) {
+      try { this.session.setActionHandler(a, fn); } catch { /* unknown to this browser */ }
+    }
+  }
+
+  // keep starts the loop again if the system paused it (the microphone took
+  // the sound, another app did). Refused outside a tap: the next one does it.
+  keep() {
+    if (!this.active || document.hidden) return;
+    if (this.loop.paused) this.loop.play().catch(() => {});
+    this.session.playbackState = 'playing';
+  }
+
+  // pause gives the button back while the app is not on screen.
+  pause() {
+    if (!this.active) return;
+    this.loop.pause();
+    this.session.playbackState = 'paused';
+  }
+
+  press() {
+    const now = performance.now();
+    if (now - this.last >= PRESS_GAP_MS) {
+      this.last = now;
+      this.onPress();
+    }
+    this.keep();
+  }
 }
 
 // Recorder captures the microphone as floats at the context's rate.

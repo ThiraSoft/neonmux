@@ -16,7 +16,7 @@ import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentC
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
 import { Downloads, mediaKind, sizeText } from './media.js';
 import { bandBins, follow, drop } from './spectrum.js';
-import { downsample, pcmToFloat, Player, Upsampler, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, hushed, HUSH_MS, partialShown, hasSound, carPhase } from './voice.js';
+import { downsample, pcmToFloat, Player, Upsampler, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, hushed, HUSH_MS, partialShown, hasSound, carPhase, silentWav, Outbox, KEEP_MS, Quiet, QUIET_MS } from './voice.js';
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const range = (a, n) => Uint8Array.from({ length: n }, (_, i) => a + i);
@@ -931,6 +931,49 @@ export async function run(log) {
     ctx.currentTime = 10;
     check('player: not speaking once the audio is over', was && !t.speaking);
     ctx.currentTime = 0;
+  }
+  {
+    // Seconds until Quiet ends a sound made of [seconds, level] parts, over a
+    // steady noise; -1 if it never does.
+    const ends = (parts, noise) => {
+      const q = new Quiet(16000);
+      let t = 0;
+      for (const [s, level] of parts) {
+        for (let i = 0; i < s * 100; i++, t += 0.01) {
+          if (q.push(Float32Array.from({ length: 160 }, (_, k) => (k % 2 ? 1 : -1) * (level + noise)))) return t;
+        }
+      }
+      return -1;
+    };
+    const near = (a, b) => Math.abs(a - b) < 0.2;
+    const wait = QUIET_MS / 1000;
+    check('quiet: ends after a voice and the silence', near(ends([[1, 0], [2, 0.1], [9, 0]], 0), 3 + wait));
+    check('quiet: over a steady noise too', near(ends([[1, 0], [2, 0.1], [9, 0]], 0.02), 3 + wait));
+    check('quiet: a pause to think goes on', ends([[1, 0], [1, 0.1], [4, 0], [1, 0.1], [4, 0]], 0.01) === -1);
+    check('quiet: waits for a voice', ends([[0.3, 0.2], [20, 0]], 0.01) === -1);
+    check('quiet: a click is not a voice', near(ends([[1, 0], [1, 0.1], [2, 0], [0.08, 0.3], [9, 0]], 0.01), 2 + wait));
+  }
+  {
+    const o = new Outbox();
+    const item = (ref, more) => ({ ref, machine: 'm', pane: 'k', pieces: [], at: 0, sent: 0, text: '', cut: false, ...more });
+    const a = item('a', { sent: 4 }), b = item('b', { cut: true });
+    o.add(a);
+    o.add(b);
+    check('outbox: one at a time, in order', o.next('m', 'k') === null && o.next('m', 'other') === null);
+    check('outbox: the answer finds its message', o.answered(4) === a && o.answered(9) === null && o.answered() === a);
+    check('outbox: busy until the text', o.busy());
+    a.text = 'bonjour';
+    a.typing = true;
+    check('outbox: a text on its way holds the next', !o.busy() && o.next('m', 'k') === null);
+    check('outbox: understood, it waits to be typed', o.answered(4) === null && o.byRef('a') === a);
+    o.cut();
+    check('outbox: a lost connection puts it back', o.next('m', 'k') === a && a.cut && !a.typing);
+    check('outbox: too old, dropped', o.expire(KEEP_MS - 1) === 0 && o.expire(KEEP_MS) === 2 && !o.items.length);
+  }
+  {
+    const w = silentWav(), v = new DataView(w.buffer);
+    check('silent wav', String.fromCharCode(...w.subarray(0, 4)) === 'RIFF' && v.getUint32(4, true) === w.length - 8
+      && v.getUint32(40, true) === w.length - 44 && w.subarray(44).every(b => b === 0));
   }
   check('record rate and chunk', RECORD_RATE === 24000 && LIVE_CHUNK === 6000 && RECORD_MAX_MS === 60000);
   {

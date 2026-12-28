@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	liveFinalWait = 15 * time.Second // how long Finish waits for more text, or for the final one
-	liveQueueSize = 256              // pieces of PCM a live transcription may fall behind by
+	// How long Finish waits for more text, or for the final one. It covers
+	// loading the model on a busy machine: giving up starts over from zero.
+	liveFinalWait = 45 * time.Second
+	liveQueueSize = 256 // pieces of PCM a live transcription may fall behind by
 )
 
 // PCMWAV returns the 16-bit mono PCM as a WAV file at rate.

@@ -2,8 +2,12 @@ package remote
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"log"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -309,8 +313,9 @@ func (r *Remote) closeVoice() {
 }
 
 // transcribeTimeout bounds the transcription of one recording: up to 60 s
-// of speech, which gladyss reads at about 1.2 times real time on the CPU.
-const transcribeTimeout = 2 * time.Minute
+// of speech, which gladyss reads at about 1.2 times real time on the CPU, and
+// several times slower when the machine is busy.
+const transcribeTimeout = 5 * time.Minute
 
 // recording is a recording being received from the phone.
 type recording struct {
@@ -321,6 +326,7 @@ type recording struct {
 
 	isLive bool       // raw PCM at liveRate, sent as the user speaks
 	live   voice.Live // its transcription on the way, nil if none
+	job    *voiceJob  // what outlives the connection, nil without a Ref
 }
 
 // drop ends the live transcription of the recording, if any.
@@ -333,8 +339,162 @@ func (rec *recording) drop() {
 
 // recordResult is the transcription of a recording, for pane.
 type recordResult struct {
+	id         uint32
 	pane, text string
 	err        error
+	need       bool // the phone asked, and its audio is needed
+}
+
+// hushAfter is the silence that ends a recording (HUSH_MS in voice.js).
+const hushAfter = 4 * time.Second
+
+// errCut: the connection dropped before the end of the message.
+var errCut = errors.New("recording cut")
+
+// voiceJob is a message of the phone from its first piece to its text. It
+// outlives the connection: the phone that comes back asks for the text rather
+// than send the sound again.
+type voiceJob struct {
+	ref  string
+	at   time.Time
+	once sync.Once
+	done chan struct{} // closed once text and err are set
+	text string
+	err  error
+
+	mu   sync.Mutex
+	live voice.Live
+	hush string // the words, once hushAfter of silence followed them
+}
+
+// partial notes the words understood so far.
+func (j *voiceJob) partial(text string, silence time.Duration) {
+	if silence < hushAfter || strings.TrimSpace(text) == "" {
+		return
+	}
+	j.mu.Lock()
+	j.hush = text
+	j.mu.Unlock()
+}
+
+func (j *voiceJob) hushed() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.hush
+}
+
+// finish runs f for the text, whatever happens to the connection. Only the
+// first call counts.
+func (j *voiceJob) finish(f func(context.Context) (string, error)) {
+	j.once.Do(func() {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), transcribeTimeout)
+			defer cancel()
+			start := time.Now()
+			j.text, j.err = f(ctx)
+			logMessage(j.ref, "transcribed in %.1f s: %d characters, error %v", time.Since(start).Seconds(), len(j.text), j.err)
+			close(j.done)
+		}()
+	})
+}
+
+// orphan ends a message whose connection is gone. The silence after it says
+// that it was all there, even if the phone never knew; else it is errCut.
+func (j *voiceJob) orphan() {
+	j.finish(func(ctx context.Context) (string, error) {
+		j.mu.Lock()
+		live := j.live
+		j.mu.Unlock()
+		if live == nil {
+			return "", errCut
+		}
+		defer live.Abort()
+		if text := j.hushed(); text != "" {
+			return text, nil
+		}
+		// The transcription may be late: the silence can still be in it.
+		text, err := live.Finish(ctx)
+		if err != nil || j.hushed() == "" {
+			return "", errCut
+		}
+		return text, nil
+	})
+}
+
+// logMessage traces what becomes of a message of the phone, without its words.
+func logMessage(ref, format string, args ...any) {
+	if ref == "" {
+		return
+	}
+	// The phone chose it: quoted, and only its start.
+	log.Printf("voice message %.10q: %s", ref, fmt.Sprintf(format, args...))
+}
+
+// voiceJobs are the messages of the last typedKeep, by device and Ref.
+type voiceJobs struct {
+	mu   sync.Mutex
+	list map[string]*voiceJob
+}
+
+func (v *voiceJobs) start(device, ref string, now time.Time) *voiceJob {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for k, j := range v.list {
+		if now.Sub(j.at) >= typedKeep {
+			delete(v.list, k)
+		}
+	}
+	if v.list == nil {
+		v.list = map[string]*voiceJob{}
+	}
+	j := &voiceJob{ref: ref, at: now, done: make(chan struct{})}
+	v.list[device+"/"+ref] = j
+	return j
+}
+
+func (v *voiceJobs) get(device, ref string) *voiceJob {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.list[device+"/"+ref]
+}
+
+// typedKeep is how long the ID of a text typed is remembered: longer than the
+// phone keeps a message to send it again (KEEP_MS in voice.js).
+const typedKeep = 30 * time.Minute
+
+// typedTexts remembers the texts typed lately, so that one sent again after a
+// lost connection is not typed twice.
+type typedTexts struct {
+	mu   sync.Mutex
+	seen map[string]time.Time
+}
+
+// first says whether device sends the text id for the first time.
+func (t *typedTexts) first(device, id string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k, at := range t.seen {
+		if now.Sub(at) >= typedKeep {
+			delete(t.seen, k)
+		}
+	}
+	key := device + "/" + id
+	if _, ok := t.seen[key]; ok {
+		return false
+	}
+	if t.seen == nil {
+		t.seen = map[string]time.Time{}
+	}
+	t.seen[key] = now
+	return true
+}
+
+// has says whether device already sent the text id.
+func (t *typedTexts) has(device, id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.seen[device+"/"+id]
+	return ok
 }
 
 // syncWriter lets several goroutines write whole frames to one stream.

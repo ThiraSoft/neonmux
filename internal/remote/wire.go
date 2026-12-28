@@ -241,7 +241,11 @@ type VoiceMsg struct {
 // RecordMsg is piece Seq (from 0) of recording ID, a WAV file; Last ends it
 // and Cancel drops it. Live on piece 0 makes it a live recording: the pieces
 // are raw 16-bit mono PCM at 24 kHz, sent as the user speaks, and the daemon
-// answers partial statuses while they come.
+// answers partial statuses while they come. Again marks one kept by the phone
+// while it had no network, sent whole: no partials, and what is being said goes
+// on. Ref names the message across connections. Ask, with no audio, asks what
+// became of it: the answer is that of the recording, or "need" when its audio
+// did not all come.
 type RecordMsg struct {
 	ID     uint32   `json:"id"`
 	Seq    int      `json:"seq"`
@@ -249,6 +253,9 @@ type RecordMsg struct {
 	Last   bool     `json:"last,omitempty"`
 	Cancel bool     `json:"cancel,omitempty"`
 	Live   bool     `json:"live,omitempty"`
+	Again  bool     `json:"again,omitempty"`
+	Ref    string   `json:"ref,omitempty"`
+	Ask    bool     `json:"ask,omitempty"`
 }
 
 // AudioMsg is a piece of speech for the phone in car mode: 16-bit mono PCM
@@ -273,10 +280,12 @@ type VoiceStopMsg struct {
 type VoiceStatusMsg struct {
 	Kind string `json:"kind"`
 	Text string `json:"text,omitempty"`
-	// With partial: the recording it is about, and the milliseconds of its
+	// The recording it is about, and with partial the milliseconds of its
 	// sound heard since the last word.
 	ID      uint32 `json:"id,omitempty"`
 	Silence int    `json:"silence,omitempty"`
+	// The TextMsg.ID it is about: typed, or blocked.
+	Ref string `json:"ref,omitempty"`
 }
 
 // NewTermDoneMsg answers NewTerm (empty payload) with the new session,
@@ -285,9 +294,13 @@ type NewTermDoneMsg struct {
 	Key string `json:"key"`
 }
 
+// TextMsg types Text. With an ID, it is typed once however many times it comes
+// (the phone sends it again when the connection dropped before the answer), and
+// a VoiceStatus "typed" with that Ref says it is done.
 type TextMsg struct {
 	Text  string `json:"text"`
 	Enter bool   `json:"enter"`
+	ID    string `json:"id,omitempty"`
 }
 
 type KeysMsg struct {
@@ -373,6 +386,7 @@ type AuthedMsg struct {
 	Addrs    []string    `json:"addrs,omitempty"` // where the machine listens now
 	Themes   []ThemeInfo `json:"themes"`          // what SetTheme accepts
 	Push     bool        `json:"push"`            // the machine takes PushSub
+	Once     bool        `json:"once"`            // the machine answers TextMsg.ID
 	// Voice is the machine's voice now, when it has two; nil otherwise.
 	Voice *VoicePickMsg `json:"voice,omitempty"`
 }

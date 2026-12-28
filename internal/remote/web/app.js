@@ -9,7 +9,7 @@ import { startScan } from './pair.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
-import { Player, Recorder, audioSession, Awake, LiveRecord, hushed, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
+import { Player, Recorder, audioSession, Awake, HeadsetButton, chime, LiveRecord, Outbox, Quiet, hushed, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
 import { Spectrum } from './spectrum.js';
 import { MediaView, placeBlocks } from './media.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
@@ -56,6 +56,11 @@ const S = {
   media: null,       // the files of the conversation (media.js)
   spectrum: null,    // the bars around the microphone (spectrum.js)
   awake: null,
+  outbox: new Outbox(), // the messages said, until the daemon typed them
+  outItem: null,     // the one being recorded
+  once: false,       // the machine types a text with an id only once
+  carConn: null,     // the connection told of the car mode
+  headset: null,     // the play/pause button of a headset (voice.js HeadsetButton)
   recID: 0,          // the recording being made or sent
   recording: false,
   hearing: false,    // the microphone sends sound, not the zeros of its start
@@ -64,6 +69,7 @@ const S = {
   sending: false,    // a recording went, the daemon has not said what it understood
   animTimer: 0,
   skipTimer: 0,
+  downTimer: 0,      // before a message the voice service failed on is tried again
   authing: 0,        // a WebAuthn call is running: ignore visibility changes
   hiddenTimer: 0,
   pairing: null,
@@ -285,9 +291,12 @@ function withAuth(f) {
 
 // ---- connection to a paired machine
 
-function closeConn() {
+// keepCar: only the network went, the car mode goes on without it (one can
+// talk, the message leaves later).
+function closeConn({ keepCar = false } = {}) {
   newTermOver();
-  carStop(false);
+  outCut();
+  if (!keepCar) carStop(false);
   stopReading(false);
   clearTimeout(S.retryTimer);
   clearInterval(S.seenTimer);
@@ -308,7 +317,7 @@ function markSeen(m) {
 }
 
 function send(type, msg) {
-  if (!S.conn) return;
+  if (!S.conn || !S.online) return; // S.conn may still be authenticating
   S.conn.send(type, msg);
   // A prompt sent brings a full-screen program back to its last line.
   if (type === T.Text && S.wheelUp) { S.wheelUp = 0; bottomButton(); }
@@ -415,6 +424,8 @@ function stopReading(tell = true) {
 // reopenCar turns the car mode on again on a terminal left in it, once the
 // list says its agent is there.
 function reopenCar() {
+  if (!S.online) return;
+  if (S.car && S.car === S.key && S.conn && S.carConn !== S.conn) { carBack(); return; }
   if (!S.car && S.key && S.conn && !S.veiled && carWanted(S.key) && chatAvailable(S.sessions, S.key)) carStart();
 }
 
@@ -465,10 +476,10 @@ function carAnimate() {
 // heardSend types what was understood into the agent: the second tap on
 // the microphone, or the silence, was the confirmation (the words showed while said, and
 // the cross drops them). It stays on screen as what was sent.
-function heardSend(text) {
-  // Not while a new recording is made: that one replaces it.
-  if (!text || !S.car || S.key !== S.car || S.recording) return;
-  send(T.Text, { text, enter: true });
+// id lets the daemon type it only once, however many times it is sent.
+function heardSend(text, id) {
+  send(T.Text, id ? { text, enter: true, id } : { text, enter: true });
+  if (S.recording) return; // the line shows the words being said
   carStatus(text, 'sent');
   // Shown until it is in the thread (showChat), or for a while at most;
   // over the raw terminal, which has no thread, a few seconds.
@@ -502,6 +513,8 @@ function carStart() {
   if (S.player) S.player.reset();
   S.awake = S.awake || new Awake();
   S.awake.on();
+  S.headset = S.headset || new HeadsetButton(micPress);
+  S.headset.on();
   $('band').classList.add('car');
   $('term').classList.add('car');
   $('t-car-panel').hidden = false;
@@ -515,23 +528,51 @@ function carStart() {
   S.spectrum.wake();
   carStatus(S.audio ? '' : 'Pas de son sur ce navigateur');
   send(T.Voice, { pane: S.car, on: true });
+  S.carConn = S.online ? S.conn : null; // else told once connected (reopenCar)
   clearInterval(S.animTimer);
   S.animTimer = setInterval(carAnimate, 200);
   carAnimate();
   // The panel takes rows from the terminal: the program is told, or its last
   // lines (Claude Code's footer) stay under it.
   refit(false);
+  outFlush();
+}
+
+// carSend sends about the car mode, on a connection that knows of it: not on
+// one still proving who the phone is.
+function carSend(type, msg) {
+  if (S.conn && S.carConn === S.conn) send(type, msg);
+}
+
+// carBack tells a new connection that the car mode is still on, and sends
+// what was said meanwhile.
+function carBack() {
+  if (S.player) S.player.reset();
+  S.carConn = S.conn;
+  send(T.Voice, { pane: S.car, on: true });
+  // The daemon may have heard the silence that ends the recording while the
+  // phone was cut off: then there is nothing more to record.
+  const it = S.outItem;
+  if (it && it.begun && S.once) {
+    S.recID = (S.recID + 1) >>> 0 || 1;
+    it.asked = S.recID;
+    send(T.Record, { id: it.asked, seq: 0, ask: true, ref: it.ref });
+  }
+  outFlush();
 }
 
 // carStop leaves the car mode; tell says whether the daemon hears it (not
 // when the connection is gone: it keeps the mode for a while).
 function carStop(tell = true) {
   if (!S.car) return;
-  if (tell && S.conn) send(T.Voice, { pane: S.car, on: false });
+  if (tell) carSend(T.Voice, { pane: S.car, on: false });
   micCancel(tell);
   if (S.player) S.player.stop();
   if (S.awake) S.awake.off();
+  if (S.headset) S.headset.off();
   clearTimeout(S.skipTimer);
+  S.outbox.cut(); // goes on when the car mode is back
+  S.carConn = null;
   S.sending = false;
   clearInterval(S.animTimer);
   S.car = null;
@@ -556,12 +597,21 @@ function voicePick(v) {
   btn.setAttribute('aria-label', v.light ? 'Voix légère, passer à la voix HD' : 'Voix HD, passer à la voix légère');
 }
 
+// micPress is a press on the microphone, or on the play/pause button of a
+// headset: talk, send, or stop the agent speaking.
+function micPress() {
+  if (!S.car) return;
+  if (S.recording) micSend();
+  else if ($('t-mic').dataset.phase === 'speaking') voiceStop();
+  else micStart();
+}
+
 // voiceStop is the microphone as a stop button, while the agent speaks: the
 // answer stops for good (the daemon keeps quiet until the next message).
 function voiceStop() {
   if (!S.car) return;
   if (S.player) S.player.stop();
-  send(T.Voice, { pane: S.car, stop: true });
+  carSend(T.Voice, { pane: S.car, stop: true });
   carAnimate();
 }
 
@@ -604,36 +654,56 @@ async function micStart() {
   const id = S.recID;
   S.recording = true;
   S.hearing = false;
+  const item = {
+    ref: crypto.randomUUID(), machine: S.machine ? S.machine.id : '', pane: S.car, pieces: [], at: now(),
+    sent: 0, text: '', typing: false, begun: false, asked: 0, cut: false,
+  };
+  S.outItem = item;
+  // Sent as it is said, if the network holds; kept whole in any case.
+  let live = S.carConn === S.conn ? S.conn : null;
+  item.live = () => !!live && live === S.conn;
   micUI();
   carAnimate();
   carStatus('');
-  send(T.Record, { id, seq: 0, live: true });
+  if (item.live()) {
+    send(T.Record, { id, seq: 0, live: true, ref: item.ref });
+    item.begun = true;
+  }
   const rec = new LiveRecord(S.audio.sampleRate, p => {
-    if (S.conn) send(T.Record, { id, seq: p.seq, data: b64u(p.data), last: p.last });
+    item.pieces.push(p);
+    if (item.live()) send(T.Record, { id, seq: p.seq, data: b64u(p.data), last: p.last });
+    else live = null;
   });
   S.liveRec = rec;
   let blocks = 0;
+  let quiet = null; // from the first sound on
   try {
     await S.recorder.start(f => {
       blocks++;
       rec.push(f);
       if (!S.hearing && S.recID === id && S.recording && hasSound(f)) {
         S.hearing = true;
+        chime(S.audio, 'open'); // now, not at the press: words said before are lost
         carAnimate();
+        quiet = new Quiet(S.audio.sampleRate);
       }
+      if (quiet && S.recID === id && S.recording && quiet.push(f)) micSend();
     });
   } catch {
     if (S.recID !== id || !S.recording) return;
     S.recording = false;
     S.liveRec = null;
     micUI();
-    send(T.Record, { id, cancel: true });
+    carSend(T.Record, { id, cancel: true });
     S.player.release();
+    S.outItem = null;
+    chime(S.audio, 'failed');
     carStatus('Micro refusé');
     return;
   }
   if (S.recID !== id || !S.recording) { S.recorder.stop(); return; }
-  S.recTimer = setTimeout(micSend, RECORD_MAX_MS);
+  S.headset.keep(); // the microphone may have paused it
+  S.recTimer = setTimeout(() => micSend(), RECORD_MAX_MS);
   // Nothing at all from the microphone: the sound was taken away. The next
   // tap starts it again.
   setTimeout(() => {
@@ -647,7 +717,8 @@ async function micStart() {
 // micSend ends the recording, on a tap or after a silence (voice.js hushed):
 // its last piece goes with Last, and the
 // daemon answers with the final text.
-function micSend() {
+// known is its text, when the daemon already has it.
+function micSend(known = '') {
   if (!S.recording) return;
   clearTimeout(S.recTimer);
   S.recording = false;
@@ -658,9 +729,25 @@ function micSend() {
   if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
   if (S.liveRec) S.liveRec.end();
   S.liveRec = null;
-  S.sending = true;
+  const item = S.outItem;
+  S.outItem = null;
+  item.at = now();
+  S.outbox.add(item);
+  if (known) {
+    item.text = known;
+    item.cut = true;
+  } else if (item.live()) {
+    item.sent = S.recID;
+  } else {
+    item.cut = true;
+    if (!S.conn) carStatus(OUT_KEPT);
+  }
+  S.sending = S.outbox.busy();
   carAnimate();
+  chime(S.audio, item.cut && !S.conn ? 'kept' : 'close');
+  S.headset.keep();
   S.player.release();
+  outFlush();
 }
 
 function micCancel(tell = true) {
@@ -670,9 +757,79 @@ function micCancel(tell = true) {
   micUI();
   S.recorder.stop();
   S.liveRec = null;
-  if (tell && S.conn) send(T.Record, { id: S.recID, cancel: true });
+  if (tell) carSend(T.Record, { id: S.recID, cancel: true });
+  chime(S.audio, 'failed');
+  S.outItem = null;
+  S.headset.keep();
   S.player.release();
   carStatus('');
+  outFlush();
+}
+
+// A message the voice service could not read is tried again after RETRY_DOWN.
+const RETRY_DOWN = 10000;
+const OUT_KEPT = 'Pas de réseau : le message partira au retour';
+
+// outCut: the connection is gone. What was on its way waits for the next one.
+function outCut() {
+  S.outbox.cut();
+  if (S.sending) {
+    S.sending = false;
+    carStatus(OUT_KEPT);
+    carAnimate();
+  }
+}
+
+// outFlush sends the next message that waits, whole. One at a time: the
+// answer to it calls outFlush again. A recording has the way first.
+async function outFlush() {
+  const conn = S.conn;
+  if (!S.car || S.car !== S.key || !conn || S.carConn !== conn) return;
+  if (S.outbox.expire(now())) {
+    chime(S.audio, 'failed');
+    carStatus('Message trop ancien : rien n\'a été envoyé');
+  }
+  const it = S.outbox.next(S.machine ? S.machine.id : '', S.car);
+  if (!it) return;
+  if (it.text) { outType(it); return; }
+  if (S.recording) return; // the recording being made has the way
+  S.recID = (S.recID + 1) >>> 0 || 1;
+  const id = S.recID;
+  it.sent = id;
+  S.sending = true;
+  carStatus('Envoi du message gardé…');
+  carAnimate();
+  if (it.begun && S.once) {
+    // The daemon may have it all: its text, or "need" (voiceStatus).
+    it.asked = id;
+    send(T.Record, { id, seq: 0, ask: true, ref: it.ref });
+    return;
+  }
+  it.begun = true;
+  // Each piece waits for the last one: a slow network has 3 s for each.
+  let ok = await conn.send(T.Record, { id, seq: 0, live: true, again: true, ref: it.ref });
+  for (const p of it.pieces) {
+    if (!ok || S.conn !== conn || it.sent !== id) return; // cut: outCut put it back
+    if (S.recording) { it.sent = 0; it.begun = false; return; } // goes again after that one
+    ok = await conn.send(T.Record, { id, seq: p.seq, data: b64u(p.data), last: p.last });
+  }
+}
+
+// outType has the daemon type what it understood. Kept until it says so, if
+// it can tell a text sent twice; if not, sending it again could repeat it.
+function outType(it) {
+  it.typing = true;
+  it.pieces = [];
+  heardSend(it.text, S.once ? it.ref : '');
+  if (!S.once) outDone(it);
+}
+
+// outDone: the message is typed. One that waited says so, long after the
+// sound of the microphone closing.
+function outDone(it) {
+  S.outbox.remove(it);
+  if (it.cut) chime(S.audio, 'sent');
+  outFlush();
 }
 
 const CAR_STATUS = {
@@ -683,7 +840,13 @@ const CAR_STATUS = {
 };
 
 function voiceStatus(msg) {
-  if (!S.car || !msg || typeof msg.kind !== 'string') return;
+  if (!msg || typeof msg.kind !== 'string') return;
+  if (msg.kind === 'typed') {
+    const it = S.outbox.byRef(msg.ref);
+    if (it) outDone(it);
+    return;
+  }
+  if (!S.car) return;
   if (msg.kind === 'partial') {
     // Late words of a recording dropped or already answered stay hidden.
     if (!partialShown(S) || typeof msg.text !== 'string' || (msg.id && msg.id !== S.recID)) return;
@@ -691,9 +854,46 @@ function voiceStatus(msg) {
     if (S.recording && hushed(msg)) micSend();
     return;
   }
-  if (msg.kind !== 'nohook') S.sending = false;
-  if (msg.kind === 'heard') heardSend(typeof msg.text === 'string' ? msg.text.trim() : '');
-  else if (CAR_STATUS[msg.kind]) carStatus(CAR_STATUS[msg.kind]);
+  if (msg.kind === 'nohook') { carStatus(CAR_STATUS.nohook); return; }
+  if (S.recording && S.outItem && msg.id && msg.id === S.outItem.asked) {
+    // The daemon has the message being recorded, silence included, or not.
+    if (msg.kind === 'heard' && typeof msg.text === 'string' && msg.text.trim()) micSend(msg.text.trim());
+    return;
+  }
+  const it = msg.ref ? S.outbox.byRef(msg.ref) : S.outbox.answered(msg.id);
+  if (!it && msg.kind !== 'down') return; // about a recording cancelled
+  if (msg.kind === 'need') {
+    it.begun = false;
+    it.sent = 0;
+    S.sending = false;
+    outFlush();
+    return;
+  }
+  if (it && msg.kind === 'down' && S.once && it.pieces.length) {
+    // The model is loading, or the machine too busy: the message is not lost.
+    it.sent = 0;
+    if (!it.cut) chime(S.audio, 'kept');
+    it.cut = true;
+    S.sending = S.outbox.busy();
+    carStatus('Voix indisponible : le message est gardé, nouvel essai bientôt');
+    clearTimeout(S.downTimer);
+    S.downTimer = setTimeout(outFlush, RETRY_DOWN);
+    return;
+  }
+  if (msg.kind === 'heard') {
+    it.text = typeof msg.text === 'string' ? msg.text.trim() : '';
+    if (!it.text) S.outbox.remove(it);
+    S.sending = S.outbox.busy();
+    outFlush(); // typed in its turn: a message said before may be slower
+    return;
+  }
+  if (!CAR_STATUS[msg.kind]) return;
+  carStatus(CAR_STATUS[msg.kind]);
+  if (!it) return; // the voice service is down, nothing was being sent
+  S.outbox.remove(it);
+  S.sending = S.outbox.busy();
+  chime(S.audio, 'failed');
+  outFlush();
 }
 
 // copyable wraps a code block, a quote or a table with a button that copies
@@ -1050,7 +1250,7 @@ function unveil() {
 // terminal screen. A machine it cannot reach is tried again for as long as the
 // app is on screen: a phone waking up, a wifi coming back, a restart.
 async function connect(m, { reconnect = false } = {}) {
-  closeConn();
+  closeConn({ keepCar: reconnect && S.machine === m });
   hideNotice();
   const attempt = S.attempt;
   S.machine = m;
@@ -1295,6 +1495,7 @@ async function authed(conn, m, a, key) {
   S.retry = 0;
   S.setThemeOK = !!(a && Array.isArray(a.themes) && a.themes.length);
   S.pushOK = !!(a && a.push);
+  S.once = !!(a && a.once);
   voicePick(a && a.voice);
   startSession(conn);
 }
@@ -1326,6 +1527,7 @@ function startSession(conn) {
 function onClosed(conn) {
   if (conn !== S.conn) return;
   S.conn = null;
+  outCut();
   if (S.media) S.media.down.reset();
   S.online = false;
   syncOffline();
@@ -1926,6 +2128,7 @@ async function pairDone(p, conn, reg, a, machineName) {
   S.term.reset();
   S.retry = 0;
   S.setThemeOK = !!(a && Array.isArray(a.themes) && a.themes.length);
+  S.once = !!(a && a.once);
   voicePick(a && a.voice);
   startSession(conn);
 }
@@ -1999,20 +2202,17 @@ function wireUI() {
   $('t-smaller').addEventListener('click', () => scaleText(-1));
   $('t-car').addEventListener('click', () => {
     if (!S.key) return;
-    if (S.car) { setCarWanted(S.car, false); carStop(); refit(false); return; }
+    if (S.car) { setCarWanted(S.car, false); S.outbox.clear(); carStop(); refit(false); return; }
     setCarWanted(S.key, true);
     carStart();
   });
-  $('t-mic').addEventListener('click', () => {
-    if (S.recording) micSend();
-    else if ($('t-mic').dataset.phase === 'speaking') voiceStop();
-    else micStart();
-  });
+  $('t-mic').addEventListener('click', micPress);
   $('t-mic-cancel').addEventListener('click', () => micCancel());
-  $('t-voice').addEventListener('click', () => send(T.VoicePick, { light: !S.light }));
+  $('t-voice').addEventListener('click', () => carSend(T.VoicePick, { light: !S.light }));
   $('t-car-exit').addEventListener('click', () => {
     // Left on purpose: it does not come back with the next connection.
     setCarWanted(S.car, false);
+    S.outbox.clear();
     carStop();
     refit(false);
   });
@@ -2021,6 +2221,7 @@ function wireUI() {
   // the next touch anywhere makes it anew (iOS starts sound only in a tap).
   document.addEventListener('touchend', () => {
     if (!S.car || !S.audio || S.recording) return;
+    S.headset.keep();
     if (S.audioBroken || S.audio.state !== 'running') carAudio();
   }, { passive: true });
   $('t-bigger').addEventListener('click', () => scaleText(1));
@@ -2340,8 +2541,10 @@ function wireUI() {
       // Another app may take the sound meanwhile: the next tap on the
       // microphone makes it anew rather than listen to a deaf context.
       if (S.audio) S.audioBroken = true;
+      if (S.headset) S.headset.pause();
       return;
     }
+    if (S.headset) S.headset.keep();
     clearTimeout(S.hiddenTimer);
     if (S.live && S.machine && !S.conn && !S.authing) {
       S.retry = 0;
