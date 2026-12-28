@@ -75,6 +75,7 @@ var configHelp = map[string]string{
 	"voice_options":         "more fields of the speech request, as they are (gladyss: engine, autotune)",
 	"voice_light":           "a second voice, as the fields of its speech request; {} for none",
 	"voice_light_stt_model": "the transcription model of the light voice, empty to keep voice_stt_model",
+	"voice_announce":        "what the car mode says of the agents: waiting, error, done; [] for nothing (read when the daemon starts)",
 	"voice_timeout":         "seconds the voice service may stay silent before a sentence is given up, 0 for 15",
 }
 

@@ -293,6 +293,31 @@ func TestFollowAnnounce(t *testing.T) {
 	}
 }
 
+// Only the kinds asked for are said.
+func TestFollowAnnounceKinds(t *testing.T) {
+	for _, tc := range []struct {
+		kinds, want []string
+	}{
+		{[]string{AnnounceWaiting, AnnounceError}, []string{"golem attend une permission", "golem a échoué"}},
+		{[]string{AnnounceDone}, []string{"golem a fini"}},
+		{[]string{}, nil},
+	} {
+		g := newFollowRig(t)
+		g.f.deps.Announce = tc.kinds
+		t0 := g.clock.now()
+		for _, st := range [][2]string{{"working", ""}, {"blocked", "permission"}, {"done", ""}, {"error", ""}} {
+			g.host.agent("golem", st[0], st[1], t0)
+			g.f.Poll()
+		}
+		if len(tc.want) > 0 {
+			if got := g.out.wait(t, len(tc.want)); !slices.Equal(got, tc.want) {
+				t.Errorf("%q: said %q", tc.kinds, got)
+			}
+		}
+		g.out.quiet(t, len(tc.want))
+	}
+}
+
 // What was already waiting when the car mode started is not news.
 func TestFollowAnnounceSkipsStart(t *testing.T) {
 	clock := newFakeClock()

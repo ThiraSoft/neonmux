@@ -80,6 +80,7 @@ type Config struct {
 	VoiceLight     map[string]any `json:"voice_light"`           // the second voice, instead of voice_model, voice_name and voice_options
 	VoiceLightSTT  string         `json:"voice_light_stt_model"` // the transcription model that goes with it
 	VoiceTimeout   float64        `json:"voice_timeout"`         // seconds, 0 for the default
+	VoiceAnnounce  []string       `json:"voice_announce"`        // voice.Announces kinds, empty for none
 }
 
 // DefaultConfig returns the default settings.
@@ -126,6 +127,7 @@ func DefaultConfig() Config {
 		VoiceProvider:  voice.Gladyss,
 		VoiceOptions:   map[string]any{},
 		VoiceLight:     map[string]any{},
+		VoiceAnnounce:  []string{voice.AnnounceWaiting, voice.AnnounceError},
 	}
 }
 
@@ -286,6 +288,14 @@ func (c *Config) checkRemote(warn string) string {
 	if c.VoiceTimeout < 0 {
 		warn = joinWarn(warn, "voice_timeout negative, the default used")
 		c.VoiceTimeout = 0
+	}
+	if c.VoiceAnnounce == nil {
+		c.VoiceAnnounce = def.VoiceAnnounce // null
+	}
+	for _, k := range c.VoiceAnnounce {
+		if !slices.Contains(voice.Announces, k) {
+			warn = joinWarn(warn, fmt.Sprintf("voice_announce %q unknown (%s)", k, strings.Join(voice.Announces, ", ")))
+		}
 	}
 	if c.RemotePagePort <= 0 || c.RemotePagePort > 65535 {
 		warn = joinWarn(warn, fmt.Sprintf("remote_page_port %d invalid, %d used", c.RemotePagePort, def.RemotePagePort))

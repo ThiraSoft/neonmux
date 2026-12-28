@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,16 @@ type Out interface {
 	Down() error
 }
 
+// The kinds of announcements about the agents of the panes.
+const (
+	AnnounceWaiting = "waiting" // it waits for an answer, a permission or a login
+	AnnounceDone    = "done"
+	AnnounceError   = "error"
+)
+
+// Announces are all of them.
+var Announces = []string{AnnounceWaiting, AnnounceDone, AnnounceError}
+
 // Deps are the follower's links to the rest of the program.
 type Deps struct {
 	Host   Host
@@ -62,6 +73,9 @@ type Deps struct {
 	// Panes lists the panes whose agents are announced when they wait,
 	// finish or fail. nil: no announcements.
 	Panes func() []Pane
+	// Announce lists the kinds of announcements made: nil for all, empty
+	// for none.
+	Announce []string
 	// Turn says whether the user's message entryID asked for a spoken
 	// answer: the whole answer is read then, else only its start (up to
 	// code, a table or a heading). nil: every answer is read whole.
@@ -344,6 +358,9 @@ func (f *Follower) pollAgents() {
 		if p.Key == f.pane && p.Agent.State != "blocked" {
 			continue
 		}
+		if !f.announced(p.Agent.State) {
+			continue
+		}
 		if a := announcement(f.agents[p.Key], *p.Agent, name); a != "" {
 			say = append(say, a)
 		}
@@ -362,6 +379,14 @@ func (f *Follower) pollAgents() {
 		f.wake.Broadcast()
 	}
 	f.mu.Unlock()
+}
+
+// announced says whether an agent getting to state is announced.
+func (f *Follower) announced(state string) bool {
+	if state == "blocked" {
+		state = AnnounceWaiting
+	}
+	return f.deps.Announce == nil || slices.Contains(f.deps.Announce, state)
 }
 
 // announcement is the sentence for an agent that went from prev to cur, or

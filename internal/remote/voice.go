@@ -207,13 +207,14 @@ func (r *Remote) voiceOn(device, pane string, out connVoiceOut) {
 	if fresh {
 		var nf *voice.Follower
 		nf = voice.NewFollower(voice.Deps{
-			Host:   r.host,
-			Open:   func(name string, pid int) agentchat.Source { return r.chatSource(name, pid, pane) },
-			Speech: r.voiceSvc,
-			Panes:  r.voicePanes,
-			Turn:   func(entryID string) bool { return r.voice.turn(pane, entryID) },
-			Grace:  voiceGrace,
-			Now:    r.voice.now,
+			Host:     r.host,
+			Open:     func(name string, pid int) agentchat.Source { return r.chatSource(name, pid, pane) },
+			Speech:   r.voiceSvc,
+			Panes:    r.voicePanes,
+			Announce: r.cfg.Announce,
+			Turn:     func(entryID string) bool { return r.voice.turn(pane, entryID) },
+			Grace:    voiceGrace,
+			Now:      r.voice.now,
 			OnClose: func() {
 				r.voice.set(device, pane, false)
 				r.voiceMu.Lock()

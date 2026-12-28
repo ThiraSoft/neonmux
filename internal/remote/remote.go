@@ -29,6 +29,7 @@ type Config struct {
 	IdleOff  time.Duration // 0: never
 	Version  string        // neonmux version, served in /version.json
 	Voice    voice.Config  // the car mode's voice service, no URL for none
+	Announce []string      // what the car mode announces of the agents (voice.Deps)
 
 	// Tests only: loopback counts as an eligible address, and the address
 	// lister can be replaced. Nothing outside this package can set them.
