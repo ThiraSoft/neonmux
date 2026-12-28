@@ -1,10 +1,11 @@
 package agentchat
 
 import (
-	"bytes"
+	"bufio"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 )
 
 type chatTail struct {
@@ -12,7 +13,7 @@ type chatTail struct {
 	offset    int64  // byte offset of the end of the last complete line parsed
 	bytesRead int64  // bytes read from that transcript so far
 
-	list []Entry // the last Max entries, oldest first
+	list []Entry // the last entries (see add), oldest first
 }
 
 // readNew parses the lines appended since the last complete line and says
@@ -45,72 +46,59 @@ func (c *chatTail) readNew(parse func([]byte, int64) bool) (bool, error) {
 	if start == size {
 		return false, nil
 	}
-	data, err := readAt(c.path, start, size-start)
+	f, err := os.Open(c.path)
 	if err != nil {
-		return false, err
-	}
-	c.bytesRead += int64(len(data))
-
-	pos := start // absolute position in the file of data[0]
-
-	if tailSkip {
-		// The tail cut the first line in two: it is not a line.
-		i := bytes.IndexByte(data, '\n')
-		if i < 0 {
-			return false, nil // nothing complete in the whole tail
-		}
-		data = data[i+1:]
-		pos += int64(i + 1)
-	}
-
-	// The last line may be half written: it is read again once complete.
-	i := bytes.LastIndexByte(data, '\n')
-	if i < 0 {
-		return false, nil
-	}
-	data = data[:i+1]
-	c.offset = pos + int64(i+1)
-
-	var added bool
-	for len(data) > 0 {
-		line := data
-		if j := bytes.IndexByte(line, '\n'); j >= 0 {
-			line, data = line[:j], line[j+1:]
-		} else {
-			data = nil
-		}
-		added = parse(line, pos) || added
-		pos += int64(len(line) + 1)
-	}
-	return added, nil
-}
-
-// readAt returns the bytes of path from off up to n. A short read is not an
-// error: the file may be appended to while it is read.
-func readAt(path string, off, n int64) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("transcript: %w", err)
+		return false, fmt.Errorf("transcript: %w", err)
 	}
 	defer f.Close()
-	if _, err := f.Seek(off, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("transcript: %w", err)
+	// Line by line: megabytes of tool results go by without being kept.
+	r := bufio.NewReaderSize(io.NewSectionReader(f, start, size-start), 256<<10)
+	pos := start // absolute position in the file of the next line
+	var added bool
+	for {
+		line, err := r.ReadBytes('\n')
+		c.bytesRead += int64(len(line))
+		if err == io.EOF {
+			// The last line may be half written: it is read again once
+			// complete.
+			return added, nil
+		}
+		if err != nil {
+			return added, fmt.Errorf("transcript: %w", err)
+		}
+		// The tail cut its first line in two: it is not a line.
+		if !tailSkip {
+			added = parse(line[:len(line)-1], pos) || added
+		}
+		tailSkip = false
+		pos += int64(len(line))
+		c.offset = pos
 	}
-	data, err := io.ReadAll(io.LimitReader(f, n))
-	if err != nil {
-		return nil, fmt.Errorf("transcript: %w", err)
-	}
-	return data, nil
 }
 
-// add keeps e as the last entry, at most Max of them: the phone shows the
-// end of the conversation. An assistant message gets the files it links to.
+// add keeps e as the last entry. The phone shows the end of the conversation:
+// the last Max messages and files, and the last maxTools tool calls among
+// them, so that an agent at work does not push out what was said. An assistant message gets the files it links to.
 func (c *chatTail) add(e Entry) {
 	if e.Role == "assistant" && e.Media == nil {
 		e.Media = linkedFiles(e.Text)
 	}
 	c.list = append(c.list, e)
-	if over := len(c.list) - Max; over > 0 {
-		c.list = c.list[over:]
+	tools := 0
+	for _, e := range c.list {
+		if e.Role == "tool" {
+			tools++
+		}
+	}
+	if len(c.list)-tools > Max {
+		// The oldest message goes, with the tool calls before it.
+		i := slices.IndexFunc(c.list, func(e Entry) bool { return e.Role != "tool" })
+		c.list = c.list[i+1:]
+	}
+	if tools > maxTools {
+		if i := slices.IndexFunc(c.list, func(e Entry) bool { return e.Role == "tool" }); i >= 0 {
+			// A new list: the phone's connection may still hold this one.
+			c.list = slices.Concat(c.list[:i], c.list[i+1:])
+		}
 	}
 }

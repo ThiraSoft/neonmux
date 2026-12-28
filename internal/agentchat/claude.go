@@ -1,6 +1,7 @@
 package agentchat
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,8 +46,9 @@ type claudeLine struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 	Attachment struct {
-		Type   string `json:"type"`
-		Prompt string `json:"prompt"`
+		Type string `json:"type"`
+		// Prompt is a string, or blocks when it was sent from the Claude app.
+		Prompt json.RawMessage `json:"prompt"`
 		Origin struct {
 			Kind string `json:"kind"`
 		} `json:"origin"`
@@ -89,7 +91,8 @@ type claudeChat struct {
 }
 
 // queuedItem is one message in Claude's queue. id is the entry showing it, ""
-// for a task notification, which does not show.
+// for a task notification, which does not show. Both are empty for a message
+// from the Claude app, whose text is not told yet.
 type queuedItem struct {
 	text string
 	id   string
@@ -208,6 +211,9 @@ func (c *claudeChat) findTranscript() {
 // show, gives nothing: it is skipped, not an error. Claude Code writes
 // whatever it likes in there while it works.
 func (c *claudeChat) parseLine(line []byte) bool {
+	if c.skips(line) {
+		return false
+	}
 	var l claudeLine
 	if err := json.Unmarshal(line, &l); err != nil {
 		return false
@@ -227,13 +233,14 @@ func (c *claudeChat) parseLine(line []byte) bool {
 		// user's; anything else queued the same way (a task notification)
 		// does not.
 		if l.Attachment.Type == "queued_command" && l.Attachment.Origin.Kind == "human" {
-			if l.Attachment.Prompt == "" {
+			prompt := promptText(l.Attachment.Prompt)
+			if prompt == "" {
 				return false
 			}
-			if shown, changed := c.takeDelivery(l.Attachment.Prompt); shown {
+			if shown, changed := c.takeDelivery(prompt); shown {
 				return changed // already shown by the enqueue
 			}
-			c.add(Entry{ID: l.UUID, Role: "user", Text: Clip(l.Attachment.Prompt)})
+			c.add(Entry{ID: l.UUID, Role: "user", Text: Clip(prompt)})
 			return true
 		}
 		return false
@@ -327,6 +334,44 @@ func (c *claudeChat) showSent(id string, result json.RawMessage) bool {
 	return false
 }
 
+// skips tells, without parsing it, a line that shows nothing: Claude's copies
+// of its requests, and the results of tools other than SendUserFile. They
+// make most of a transcript. A quote inside a text is escaped, so these
+// marks are only ever the line's own keys.
+func (c *claudeChat) skips(line []byte) bool {
+	if bytes.HasPrefix(line, []byte(`{"type":"api-request`)) {
+		return true
+	}
+	if !bytes.Contains(line, []byte(`"toolUseResult":`)) {
+		return false
+	}
+	for id := range c.sending {
+		if bytes.Contains(line, []byte(id)) {
+			return false
+		}
+	}
+	return true
+}
+
+// promptText is the text of a queued prompt, a string or blocks.
+func promptText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []claudeBlock
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" && b.Text != "" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 // queueOp follows Claude's queue: an enqueue shows the message at once, as
 // queued; a dequeue (the head) or a remove (by its text) takes it out, and
 // the entry no longer shows as queued. A task notification is in the queue
@@ -334,6 +379,11 @@ func (c *claudeChat) showSent(id string, result json.RawMessage) bool {
 func (c *claudeChat) queueOp(l claudeLine) bool {
 	switch l.Operation {
 	case "enqueue":
+		if len(l.Content) == 0 {
+			// Sent from the Claude app: its text comes with the delivery.
+			c.queue = append(c.queue, queuedItem{})
+			return false
+		}
 		var text string
 		if err := json.Unmarshal(l.Content, &text); err != nil {
 			return false
@@ -363,6 +413,10 @@ func (c *claudeChat) queueOp(l claudeLine) bool {
 				c.queue = slices.Delete(c.queue, i, i+1)
 				return c.leave(it)
 			}
+		}
+		// Not one whose text is known: the oldest of the others.
+		if i := slices.Index(c.queue, queuedItem{}); i >= 0 {
+			c.queue = slices.Delete(c.queue, i, i+1)
 		}
 	}
 	return false

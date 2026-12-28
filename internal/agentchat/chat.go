@@ -22,15 +22,17 @@ type Entry struct {
 
 // Source follows one agent session and returns its last entries.
 type Source interface {
-	// Entries returns the last entries, at most Max, oldest first.
+	// Entries returns the last entries, at most Max besides the tool calls,
+	// oldest first.
 	// changed is false when nothing new was read since the last call.
 	Entries() (list []Entry, changed bool, err error)
 }
 
 const (
-	Max     = 40       // entries kept
-	textMax = 64 << 10 // bytes of one entry's text
-	tailMax = 8 << 20  // bytes read at most from the end of a transcript on the first read
+	Max      = 40       // messages and files kept
+	maxTools = 400      // tool calls kept among them
+	textMax  = 64 << 10 // bytes of one entry's text
+	tailMax  = 64 << 20 // bytes read at most from the end of a transcript on the first read: tool results fill most of it
 )
 
 // Dirs are the directories the agents keep their sessions in.
