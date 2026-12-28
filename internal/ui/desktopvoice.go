@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -99,27 +100,24 @@ func (a *App) openTTS() bool {
 	return true
 }
 
-// toggleLightVoice switches the machine between its two voices, the phone's
-// car mode included.
-func (a *App) toggleLightVoice() {
+// nextVoice moves the machine to its next voice, the phone's car mode
+// included.
+func (a *App) nextVoice() {
 	if !a.openTTS() {
 		return
 	}
 	sw, ok := a.tts.svc.(voice.Switcher)
-	if !ok || !sw.HasLight() {
-		a.toast("No light voice: set voice_light in the config", a.theme.Warn)
+	if !ok || len(sw.Labels()) < 2 {
+		a.toast("A single voice: set voices in the config", a.theme.Warn)
 		return
 	}
-	light := !sw.Light()
-	if err := sw.SetLight(light); err != nil {
+	labels := sw.Labels()
+	next := labels[(slices.Index(labels, sw.Label())+1)%len(labels)]
+	if err := sw.Choose(next); err != nil {
 		a.toast("TTS: "+err.Error(), a.theme.Warn)
 		return
 	}
-	if light {
-		a.toast("Light voice, the graphics card is freed", a.theme.Accent2)
-	} else {
-		a.toast("Usual voice", a.theme.Accent2)
-	}
+	a.toast("Voice: "+next, a.theme.Accent2)
 }
 
 // toggleSpeechMute silences every pane's speech, or lets it speak again.

@@ -8,17 +8,22 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
-// The light voice replaces the usual one from the next sentence on, for every
+// The voice chosen replaces the other from the next sentence on, for every
 // service on the same file, and gladyss is asked for the card until it is
 // done speaking.
-func TestLightVoice(t *testing.T) {
+func TestChooseVoice(t *testing.T) {
 	asked := make(chan string, 8)
 	busy := map[string]bool{"/engines/qwen/unload": true}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/engines/") {
+			return // the transcription model, loaded ahead
+		}
 		if busy[r.URL.Path] {
 			busy[r.URL.Path] = false
 			w.WriteHeader(http.StatusConflict)
@@ -27,8 +32,12 @@ func TestLightVoice(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg := Config{
-		URL: srv.URL, Model: "m", Voice: "nova", Options: map[string]any{"engine": "qwen"},
-		Light: map[string]any{"engine": "pocket", "voice": "gladyss"}, LightFile: filepath.Join(t.TempDir(), "state", "voice-light"),
+		URL: srv.URL, ChoiceFile: filepath.Join(t.TempDir(), "state", "voice"),
+		Voices: []Voice{
+			{Label: "HD", Model: "m", Name: "nova", STTModel: "voxtral", Options: map[string]any{"engine": "qwen"}},
+			{Label: "CPU", Options: map[string]any{"engine": "pocket", "voice": "gladyss"}},
+			{Label: "Nix", Name: "nix", STTModel: "voxtral", Options: map[string]any{"engine": "qwen"}},
+		},
 	}
 	daemon, window := newHTTP(cfg, srv.Client()), newHTTP(cfg, srv.Client())
 	body := func(want map[string]any) {
@@ -42,7 +51,7 @@ func TestLightVoice(t *testing.T) {
 		}
 	}
 	body(map[string]any{"model": "m", "voice": "nova", "engine": "qwen"})
-	if err := daemon.SetLight(true); err != nil {
+	if err := daemon.Choose("CPU"); err != nil {
 		t.Fatal(err)
 	}
 	body(map[string]any{"voice": "gladyss", "engine": "pocket"})
@@ -57,21 +66,32 @@ func TestLightVoice(t *testing.T) {
 		}
 	}
 	for range 2 { // twice: choosing the voice in use is not an error
-		if err := daemon.SetLight(false); err != nil {
+		if err := daemon.Choose("Nix"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	body(map[string]any{"model": "m", "voice": "nova", "engine": "qwen"})
+	body(map[string]any{"voice": "nix", "engine": "qwen"})
+	if got := window.Label(); got != "Nix" || !slices.Equal(window.Labels(), []string{"HD", "CPU", "Nix"}) {
+		t.Fatalf("label %q of %q", got, window.Labels())
+	}
+	if daemon.Choose("Nova") == nil {
+		t.Fatal("a voice that is not there")
+	}
+	// Taken out of the config: the first one.
+	cfg.Voices = cfg.Voices[:2]
+	if got := newHTTP(cfg, srv.Client()).Label(); got != "HD" {
+		t.Fatal(got)
+	}
 
 	none := newHTTP(Config{URL: srv.URL}, srv.Client())
-	if none.HasLight() || none.Light() || none.SetLight(true) == nil {
-		t.Fatal("a light voice without settings")
+	if len(none.Labels()) != 0 || none.Label() != "" || none.Choose("HD") == nil {
+		t.Fatal("a choice without settings")
 	}
 }
 
 // The transcription model follows the voice, live and whole, and the one just
 // chosen is loaded at once.
-func TestLightSTTModel(t *testing.T) {
+func TestChooseSTTModel(t *testing.T) {
 	models := make(chan string, 8)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -86,8 +106,8 @@ func TestLightSTTModel(t *testing.T) {
 	}))
 	defer srv.Close()
 	g := newHTTP(Config{
-		URL: srv.URL, STTModel: "card", LightSTTModel: "cpu",
-		Light: map[string]any{"engine": "pocket"}, LightFile: filepath.Join(t.TempDir(), "voice-light"),
+		URL: srv.URL, ChoiceFile: filepath.Join(t.TempDir(), "voice"),
+		Voices: []Voice{{Label: "HD", STTModel: "card"}, {Label: "CPU", STTModel: "cpu"}},
 	}, srv.Client())
 	next := func(want string) {
 		t.Helper()
@@ -108,12 +128,61 @@ func TestLightSTTModel(t *testing.T) {
 	}
 	live()
 	next("live card")
-	g.SetLight(true)
+	g.Choose("CPU")
 	next("whole cpu")
 	live()
 	next("live cpu")
-	g.SetLight(false)
+	g.Choose("HD")
 	next("whole card")
+}
+
+// A list of transcriptions is chosen from apart from the voice, and takes the
+// place of the voices' own models.
+func TestChooseTranscription(t *testing.T) {
+	asked := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/audio/transcriptions" {
+			asked <- r.FormValue("model")
+			w.Write([]byte(`{"text":""}`))
+			return
+		}
+		asked <- r.URL.Path
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	g := newHTTP(Config{
+		URL: srv.URL, ChoiceFile: filepath.Join(dir, "voice"), TranscriptionFile: filepath.Join(dir, "transcription"),
+		Voices:         []Voice{{Label: "HD", STTModel: "kyutai", Options: map[string]any{"engine": "qwen"}}, {Label: "CPU"}},
+		Transcriptions: []Transcription{{Label: "CPU", Model: "voxtral-cpu"}, {Label: "GPU", Model: "voxtral"}},
+	}, srv.Client())
+	next := func(want string) {
+		t.Helper()
+		select {
+		case got := <-asked:
+			if got != want {
+				t.Fatalf("%q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("nothing asked, want %q", want)
+		}
+	}
+	if g.Transcription() != "CPU" || g.voice().STTModel != "voxtral-cpu" {
+		t.Fatal(g.voice())
+	}
+	if err := g.ChooseTranscription("GPU"); err != nil {
+		t.Fatal(err)
+	}
+	next("voxtral") // loaded ahead, and the voice's engine stays on the card
+	if err := g.Choose("CPU"); err != nil {
+		t.Fatal(err)
+	}
+	next("/engines/qwen/unload") // not Voxtral, in use
+	if g.Label() != "CPU" || g.Transcription() != "GPU" || g.voice().STTModel != "voxtral" {
+		t.Fatal(g.voice(), g.Transcription())
+	}
+	if g.ChooseTranscription("TPU") == nil {
+		t.Fatal("a transcription that is not there")
+	}
 }
 
 // A transcription behind the voice is waited for as long as its text comes.

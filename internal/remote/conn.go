@@ -1564,8 +1564,19 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 				if err := json.Unmarshal(res.payload, &pm); err != nil {
 					continue
 				}
-				if sw, ok := r.voiceSvc.(voice.Switcher); ok && sw.HasLight() {
-					if err := sw.SetLight(pm.Light); err != nil {
+				if have := r.voicePick(); have != nil {
+					sw := r.voiceSvc.(voice.Switcher)
+					choose, label := sw.Choose, pm.Label
+					switch {
+					case pm.STT != "":
+						choose, label = sw.ChooseTranscription, pm.STT
+					case label == "" && len(have.Labels) > 1: // an older app: one voice or the other
+						label = have.Labels[0]
+						if pm.Light {
+							label = have.Labels[1]
+						}
+					}
+					if err := choose(label); err != nil {
 						log.Printf("voice: %v", err)
 					}
 					_ = writeFrame(rw, wVoicePick, r.voicePick())

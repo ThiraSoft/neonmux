@@ -51,6 +51,7 @@ type pushSub struct {
 	Auth      []byte `json:"auth"`
 	VapidPub  []byte `json:"vapid_pub"`
 	VapidPriv []byte `json:"vapid_priv"`
+	Lang      string `json:"lang,omitempty"` // of the notifications, a key of pushTexts
 }
 
 // pushStore keeps the subscriptions by device, in Dir/push.json. A nil store
@@ -138,6 +139,7 @@ type PushSubMsg struct {
 	Auth      b64Bytes `json:"auth"`
 	VapidPub  b64Bytes `json:"vapid_pub"`
 	VapidPriv b64Bytes `json:"vapid_priv"`
+	Lang      string   `json:"lang,omitempty"` // of the app: "en", "fr"
 }
 
 // applePushHost accepts Apple's push service only: the daemon posts to this
@@ -162,7 +164,11 @@ func (r *Remote) checkSub(m PushSubMsg) (pushSub, error) {
 	if err != nil || !bytes.Equal(priv.PublicKey().Bytes(), m.VapidPub) {
 		return pushSub{}, errors.New("push: bad vapid key")
 	}
-	return pushSub{Endpoint: m.Endpoint, P256DH: m.P256DH, Auth: m.Auth, VapidPub: m.VapidPub, VapidPriv: m.VapidPriv}, nil
+	lang := m.Lang
+	if _, ok := pushTexts[lang]; !ok {
+		lang = ""
+	}
+	return pushSub{Lang: lang, Endpoint: m.Endpoint, P256DH: m.P256DH, Auth: m.Auth, VapidPub: m.VapidPub, VapidPriv: m.VapidPriv}, nil
 }
 
 // setPush records what an authenticated phone sent about its notifications.
@@ -266,15 +272,29 @@ type pushPayload struct {
 	Device string `json:"device"` // the id this machine gave the phone: which machine to open
 }
 
-// pushBody says which terminal waits, and for what.
-func pushBody(s SessionInfo) string {
+// pushText are the words of the notifications in one language.
+type pushText struct{ noName, permission, question, auth, waiting string }
+
+// pushTexts are the languages of the app (LANGS in web/i18n.js); "" is a phone
+// that did not say.
+var pushTexts = map[string]pushText{
+	"":   pushEnglish,
+	"en": pushEnglish,
+	"fr": {"Un terminal", "attend une permission", "a une question", "attend une connexion", "attend"},
+}
+
+var pushEnglish = pushText{"A terminal", "needs a permission", "has a question", "needs a login", "is waiting"}
+
+// pushBody says in lang which terminal waits, and for what.
+func pushBody(s SessionInfo, lang string) string {
+	t := pushTexts[lang]
 	name := s.Name
 	if name == "" {
-		name = "A terminal"
+		name = t.noName
 	}
-	kind := map[string]string{"permission": "needs a permission", "question": "has a question", "auth": "needs a login"}[s.Agent.Kind]
+	kind := map[string]string{"permission": t.permission, "question": t.question, "auth": t.auth}[s.Agent.Kind]
 	if kind == "" {
-		kind = "is waiting"
+		kind = t.waiting
 	}
 	body := name + " " + kind
 	if s.Agent.Msg != "" {
@@ -390,7 +410,7 @@ func (r *Remote) scanPush(ctx context.Context, sc *pushScan) {
 		}
 		for _, s := range fresh {
 			go func() {
-				if err := r.sendPush(ctx, device, sub, s.Key, pushBody(s)); err != nil && ctx.Err() == nil {
+				if err := r.sendPush(ctx, device, sub, s.Key, pushBody(s, sub.Lang)); err != nil && ctx.Err() == nil {
 					r.setErr("push to " + name + ": " + logField(err.Error()))
 				}
 			}()

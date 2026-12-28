@@ -449,15 +449,19 @@ func TestVoiceStop(t *testing.T) {
 	readUntil(t, c, wVoiceStop, wError)
 }
 
-// lightSpeech is a voice service with a second voice.
-type lightSpeech struct {
+// choiceSpeech is a voice service with three voices.
+type choiceSpeech struct {
 	*recordSpeech
-	light atomic.Bool
+	label, stt atomic.Value
 }
 
-func (s *lightSpeech) HasLight() bool         { return true }
-func (s *lightSpeech) Light() bool            { return s.light.Load() }
-func (s *lightSpeech) SetLight(on bool) error { s.light.Store(on); return nil }
+func (s *choiceSpeech) Transcriptions() []string           { return []string{"CPU", "GPU"} }
+func (s *choiceSpeech) Transcription() string              { return s.stt.Load().(string) }
+func (s *choiceSpeech) ChooseTranscription(l string) error { s.stt.Store(l); return nil }
+
+func (s *choiceSpeech) Labels() []string      { return []string{"HD", "CPU", "Nix"} }
+func (s *choiceSpeech) Label() string         { return s.label.Load().(string) }
+func (s *choiceSpeech) Choose(l string) error { s.label.Store(l); return nil }
 
 // The phone switches the machine's voice and is told the one in use; with a
 // single voice, it is told of none.
@@ -467,16 +471,34 @@ func TestVoicePick(t *testing.T) {
 	if m := g.r.authedMsg("d", "r", time.Now()); m.Voice != nil {
 		t.Fatalf("one voice, yet Authed says %+v", m.Voice)
 	}
-	svc := &lightSpeech{recordSpeech: g.svc}
+	svc := &choiceSpeech{recordSpeech: g.svc}
+	svc.label.Store("HD")
+	svc.stt.Store("CPU")
 	g.r.voiceSvc = svc
 	c := g.connect(t)
-	c.writeMsg(t, wVoicePick, VoicePickMsg{Light: true})
+	for _, tc := range []struct {
+		ask  VoicePickMsg
+		want string
+	}{
+		{VoicePickMsg{Label: "Nix"}, "Nix"},
+		{VoicePickMsg{Light: true}, "CPU"}, // an app older than the labels
+		{VoicePickMsg{}, "HD"},
+	} {
+		c.writeMsg(t, wVoicePick, tc.ask)
+		var m VoicePickMsg
+		json.Unmarshal(readUntil(t, c, wVoicePick, wError), &m)
+		if m.Label != tc.want || svc.Label() != tc.want || m.Light != (tc.want != "HD") || len(m.Labels) != 3 {
+			t.Fatalf("asked %+v, answered %+v", tc.ask, m)
+		}
+	}
+	// The transcription changes alone.
+	c.writeMsg(t, wVoicePick, VoicePickMsg{STT: "GPU"})
 	var m VoicePickMsg
 	json.Unmarshal(readUntil(t, c, wVoicePick, wError), &m)
-	if !m.Light || !svc.Light() {
-		t.Fatalf("answered %+v, service light %v", m, svc.Light())
+	if m.STT != "GPU" || m.Label != "HD" || len(m.STTs) != 2 {
+		t.Fatalf("answered %+v", m)
 	}
-	if a := g.r.authedMsg("d", "r", time.Now()); a.Voice == nil || !a.Voice.Light {
+	if a := g.r.authedMsg("d", "r", time.Now()); a.Voice == nil || a.Voice.Label != "HD" {
 		t.Fatalf("Authed says %+v", a.Voice)
 	}
 }

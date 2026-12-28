@@ -387,14 +387,21 @@ type AuthedMsg struct {
 	Themes   []ThemeInfo `json:"themes"`          // what SetTheme accepts
 	Push     bool        `json:"push"`            // the machine takes PushSub
 	Once     bool        `json:"once"`            // the machine answers TextMsg.ID
-	// Voice is the machine's voice now, when it has two; nil otherwise.
+	// Voice is the machine's voice now, when it has several; nil otherwise.
 	Voice *VoicePickMsg `json:"voice,omitempty"`
 }
 
-// VoicePickMsg chooses the light voice or the usual one, for the whole
-// machine; the daemon answers with the voice it now has.
+// VoicePickMsg chooses the voice called Label, for the whole machine; the
+// daemon answers with the voice it now has, and the Labels of them all. Light
+// is for an app older than the labels: another voice than the first.
 type VoicePickMsg struct {
-	Light bool `json:"light"`
+	Light  bool     `json:"light"`
+	Label  string   `json:"label,omitempty"`
+	Labels []string `json:"labels,omitempty"`
+	// STT and STTs are the same for the transcription model. A message with
+	// STT chooses that one alone.
+	STT  string   `json:"stt,omitempty"`
+	STTs []string `json:"stts,omitempty"`
 }
 
 // ThemeInfo names one of neonmux's themes for the phone's picker.

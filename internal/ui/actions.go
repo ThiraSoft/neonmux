@@ -189,7 +189,7 @@ func (a *App) do(action string) {
 	case action == "tts.mute":
 		a.toggleSpeechMute()
 	case action == "tts.light":
-		a.toggleLightVoice()
+		a.nextVoice()
 	case action == "sound.toggle":
 		a.toggleSound()
 	case action == "term.new":
@@ -726,7 +726,7 @@ func (a *App) commands() []command {
 		{label: "Sound on/off", action: "sound.toggle"},
 		{label: "TTS: toggle focused pane", action: "tts.pane"},
 		{label: "TTS: toggle global mute", action: "tts.mute"},
-		{label: "TTS: light voice on/off", action: "tts.light"},
+		{label: "TTS: next voice", action: "tts.light"},
 		{label: "Power: eco (30 fps, still background)", action: "power.eco"},
 		{label: "Power: auto (60 fps, paused when unfocused)", action: "power.balanced"},
 		{label: "Power: max (120 fps, always animated)", action: "power.max"},

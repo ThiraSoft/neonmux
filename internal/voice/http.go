@@ -67,19 +67,38 @@ type Config struct {
 	STTModel string         // transcription model, "" for the provider's default
 	Options  map[string]any // more fields of the speech request, as they are
 
-	// Light replaces Model, Voice and Options while the file LightFile is
-	// there: a second voice, for when the graphics card is needed elsewhere.
-	// The file is read at each sentence, so the daemon and the window follow
-	// one choice. Empty: a single voice.
-	Light     map[string]any
-	LightFile string
-	// LightSTTModel replaces STTModel with the light voice, "" to keep it.
-	LightSTTModel string
+	// Voices, when set, replaces Model, Voice, STTModel and Options by those
+	// of the voice chosen. ChoiceFile holds its label; it is read at each
+	// sentence, so the daemon and the window follow one choice. No file, or a
+	// label that is gone: the first voice.
+	Voices     []Voice
+	ChoiceFile string
+	// Transcriptions, when set, are the transcription models to choose from,
+	// apart from the voice: they replace the voices' own. TranscriptionFile
+	// works as ChoiceFile does.
+	Transcriptions    []Transcription
+	TranscriptionFile string
 
 	// Timeout is how long speech may give nothing (its headers, then each
 	// piece) before the sentence is given up: a service that hangs must
 	// not hold the queue. It covers loading a model. 0: DefaultTimeout.
 	Timeout time.Duration
+}
+
+// Voice is one of the voices to choose from: how it speaks, and what
+// transcribes while it is in use.
+type Voice struct {
+	Label    string         `json:"label"`     // on the phone's button
+	Model    string         `json:"model"`     // speech model, "" for the provider's default
+	Name     string         `json:"name"`      // "" for the provider's default
+	STTModel string         `json:"stt_model"` // "" for the provider's default
+	Options  map[string]any `json:"options"`   // more fields of the speech request, as they are
+}
+
+// Transcription is one of the transcription models to choose from.
+type Transcription struct {
+	Label string `json:"label"` // on the phone's button
+	Model string `json:"model"` // "" for the provider's default
 }
 
 // New returns the service cfg describes, None when it has no URL.
@@ -112,6 +131,10 @@ func newHTTP(cfg Config, client *http.Client) *httpService {
 	if cfg.Provider == "" {
 		cfg.Provider = Gladyss
 	}
+	if len(cfg.Voices) > 0 {
+		// What is left there is only the provider's defaults.
+		cfg.Model, cfg.Voice, cfg.STTModel, cfg.Options = "", "", "", nil
+	}
 	if cfg.Provider == OpenAI {
 		cfg.Model = cmp(cfg.Model, "gpt-4o-mini-tts")
 		cfg.Voice = cmp(cfg.Voice, "alloy")
@@ -136,11 +159,8 @@ func cmp(s, def string) string {
 
 // speechBody is the JSON of a speech request for text.
 func (g *httpService) speechBody(text string) ([]byte, error) {
-	light := g.Light()
-	req := maps.Clone(g.cfg.Options)
-	if light {
-		req = maps.Clone(g.cfg.Light)
-	}
+	v := g.voice()
+	req := maps.Clone(v.Options)
 	if req == nil {
 		req = map[string]any{}
 	}
@@ -149,11 +169,11 @@ func (g *httpService) speechBody(text string) ([]byte, error) {
 	if g.cfg.Provider == Gladyss {
 		req["stream"] = true
 	}
-	if g.cfg.Model != "" && !light {
-		req["model"] = g.cfg.Model
+	if m := cmp(v.Model, g.cfg.Model); m != "" {
+		req["model"] = m
 	}
-	if g.cfg.Voice != "" && !light {
-		req["voice"] = g.cfg.Voice
+	if n := cmp(v.Name, g.cfg.Voice); n != "" {
+		req["voice"] = n
 	}
 	return json.Marshal(req)
 }
@@ -254,7 +274,7 @@ func (g *httpService) Transcribe(ctx context.Context, wav []byte) (string, error
 	if _, err := fw.Write(wav); err != nil {
 		return "", err
 	}
-	if err := mw.WriteField("model", g.sttModel()); err != nil {
+	if err := mw.WriteField("model", g.voice().STTModel); err != nil {
 		return "", err
 	}
 	if err := mw.Close(); err != nil {

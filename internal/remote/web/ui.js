@@ -1,6 +1,8 @@
 // DOM helpers. Text from the daemon (session names, directories, agent
 // messages, machine names) only ever goes through textContent.
 
+import { tr } from './i18n.js';
+
 export const $ = id => document.getElementById(id);
 
 export function el(tag, cls, text) {
@@ -18,9 +20,16 @@ export function show(name) {
 
 // notice shows a message with buttons; each action is {label, fn, primary}.
 // The button handlers run inside the tap, so they may start WebAuthn.
-export function notice(text, actions = []) {
-  $('notice-text').textContent = text;
-  const box = $('notice-actions');
+// more is a second text with its own buttons, under the first.
+export function notice(text, actions = [], more = null) {
+  noticePart($('notice-text'), $('notice-actions'), text, actions);
+  noticePart($('notice-text2'), $('notice-actions2'), more ? more.text : '', more ? more.actions : []);
+  $('notice-text2').hidden = $('notice-actions2').hidden = !more;
+  $('notice').hidden = false;
+}
+
+function noticePart(p, box, text, actions) {
+  p.textContent = text;
   box.replaceChildren();
   for (const a of actions) {
     const b = el('button', a.primary ? 'primary' : '', a.label);
@@ -28,7 +37,6 @@ export function notice(text, actions = []) {
     b.addEventListener('click', () => { hideNotice(); a.fn(); });
     box.append(b);
   }
-  $('notice').hidden = false;
 }
 
 export function hideNotice() { $('notice').hidden = true; }
@@ -48,7 +56,7 @@ export function renderMachines(list, { onOpen, onForget, onDetails }) {
   for (const m of list) {
     const li = el('li', 'machine');
     const forget = el('button', 'forget');
-    forget.append(el('span', 'bin'), el('span', 'lbl', 'Forget'));
+    forget.append(el('span', 'bin'), el('span', 'lbl', tr('Forget')));
     forget.addEventListener('click', () => onForget(m));
     const row = el('div', 'row');
     const r = m.reach;
@@ -58,7 +66,7 @@ export function renderMachines(list, { onOpen, onForget, onDetails }) {
     row.append(txt);
     const info = el('button', 'info');
     info.type = 'button';
-    info.setAttribute('aria-label', 'Details');
+    info.setAttribute('aria-label', tr('Details'));
     info.addEventListener('click', e => { e.stopPropagation(); onDetails(m); });
     row.append(info);
     li.append(forget, row);
@@ -120,7 +128,7 @@ export function renderDetails(name, rows) {
 
 export function renderThemes(selectId, rowId, themes, current) {
   const sel = $(selectId);
-  const opts = [el('option', '', 'Follow the desktop')];
+  const opts = [el('option', '', tr('Follow the desktop'))];
   opts[0].value = '';
   for (const t of themes) {
     const o = el('option', '', t.label);
@@ -144,13 +152,13 @@ export function waitText(since, now) {
   const t = Date.parse(since);
   if (!Number.isFinite(t) || t <= 0) return '';
   const min = Math.floor((now - t) / 60000);
-  if (min < 1) return 'just now';
-  if (min < 60) return min + ' min';
+  if (min < 1) return tr('just now');
+  if (min < 60) return tr('{n} min', { n: min });
   const h = Math.floor(min / 60);
-  return h < 48 ? h + ' h' : Math.floor(h / 24) + ' d';
+  return h < 48 ? tr('{n} h', { n: h }) : tr('{n} d', { n: Math.floor(h / 24) });
 }
 
-const agentKind = a => ({ permission: 'permission', question: 'question', auth: 'login' }[a.kind] || 'waiting');
+const agentKind = a => tr({ permission: 'permission', question: 'question', auth: 'login' }[a.kind] || 'waiting');
 
 export function agentBadge(a, now = Date.now()) {
   if (!a || typeof a !== 'object') return null;
@@ -161,10 +169,10 @@ export function agentBadge(a, now = Date.now()) {
       const wait = waitText(a.since, now);
       return { text: (wait ? wait + ' · ' : '') + (msg ? k + ': ' + msg : k), cls: 'blocked' };
     }
-    case 'working': return { text: msg || 'working', cls: 'working' };
-    case 'done': return { text: msg || 'done', cls: 'done' };
-    case 'error': return { text: msg || 'error', cls: 'error' };
-    default: return { text: 'ready', cls: 'idle' };
+    case 'working': return { text: msg || tr('working'), cls: 'working' };
+    case 'done': return { text: msg || tr('done'), cls: 'done' };
+    case 'error': return { text: msg || tr('error'), cls: 'error' };
+    default: return { text: tr('ready'), cls: 'idle' };
   }
 }
 
@@ -195,7 +203,7 @@ export function blockedElsewhere(list, current) {
   if (!others.length) return null;
   const s = others[0];
   const more = others.length > 1 ? ` (+${others.length - 1})` : '';
-  return { key: s.key, text: `${s.name || 'A terminal'} is waiting: ${agentKind(s.agent)}${more}` };
+  return { key: s.key, text: tr('{name} is waiting: {kind}{more}', { name: s.name || tr('A terminal'), kind: agentKind(s.agent), more }) };
 }
 
 const MAX_REPLY = 22; // characters of a reply button
@@ -290,14 +298,20 @@ export function chatBlocks(entries) {
   return out;
 }
 
+// isLong says whether a message takes more than about a phone's screen: it can
+// then be folded.
+export function isLong(text) {
+  return text.length > 1200 || text.split('\n').length > 30;
+}
+
 const pct = n => Math.round(Math.max(0, Math.min(100, n)));
 const usageLevel = used => (used >= 90 ? 'ko' : used >= 75 ? 'warn' : '');
 
 // windowName names a usage limit after its length in minutes.
 function windowName(min) {
-  if (min === 10080) return 'Week';
-  if (min % 1440 === 0) return `${min / 1440} days`;
-  return min % 60 === 0 ? `${min / 60} hours` : `${min} minutes`;
+  if (min === 10080) return tr('Week');
+  if (min % 1440 === 0) return tr('{n} days', { n: min / 1440 });
+  return min % 60 === 0 ? tr('{n} hours', { n: min / 60 }) : tr('{n} minutes', { n: min });
 }
 
 // usageView is what the reading view shows of the agent's usage (a Chat's
@@ -312,8 +326,8 @@ export function usageView(usage, setup, now) {
     const left = pct(usage.context_left);
     const size = num(usage.context_size) && usage.context_size > 0 ? usage.context_size : 0;
     rows.push({
-      name: 'Context window', value: `${left}% left`, used: 100 - left, bar: left, level: usageLevel(100 - left),
-      sub: size ? `of ${size >= 1e6 ? +(size / 1e6).toFixed(1) + 'M' : Math.round(size / 1000) + 'k'} tokens` : '',
+      name: tr('Context window'), value: tr('{n}% left', { n: left }), used: 100 - left, bar: left, level: usageLevel(100 - left),
+      sub: size ? tr('of {n} tokens', { n: size >= 1e6 ? +(size / 1e6).toFixed(1) + 'M' : Math.round(size / 1000) + 'k' }) : '',
     });
   }
   const wins = (Array.isArray(usage.windows) ? usage.windows : []).filter(w => w && num(w.used) && num(w.minutes));
@@ -321,8 +335,8 @@ export function usageView(usage, setup, now) {
     const used = pct(w.used);
     const left = num(w.resets_at) ? w.resets_at - now : 0;
     rows.push({
-      name: windowName(w.minutes), value: `${used}% used`, used, bar: used, level: usageLevel(used),
-      sub: left > 0 ? `resets in ${left >= 172800 ? Math.floor(left / 86400) + ' days' : fmtIn(left)}` : 'window over, nothing used since',
+      name: windowName(w.minutes), value: tr('{n}% used', { n: used }), used, bar: used, level: usageLevel(used),
+      sub: left > 0 ? tr('resets in {in}', { in: left >= 172800 ? tr('{n} days', { n: Math.floor(left / 86400) }) : fmtIn(left) }) : tr('window over, nothing used since'),
     });
   }
   if (!rows.length) return null;
@@ -332,7 +346,7 @@ export function usageView(usage, setup, now) {
     pill: top === null ? `ctx ${rows[0].used}%` : `${top}%`,
     level: usageLevel(top === null ? rows[0].used : top),
     rows, setup: false,
-    note: age >= 60 ? `Limits as told ${fmtIn(age)} ago` : '',
+    note: age >= 60 ? tr('Limits as told {in} ago', { in: fmtIn(age) }) : '',
   };
 }
 
@@ -364,7 +378,7 @@ export function renderSessions(list, current, onPick, onNew, pending) {
   ul.replaceChildren();
   if (onNew) {
     const li = el('li', 'session new' + (pending ? ' pending' : ''));
-    li.append(el('div', 'name', pending ? 'Opening a terminal…' : '+ New terminal'));
+    li.append(el('div', 'name', pending ? tr('Opening a terminal…') : tr('+ New terminal')));
     li.addEventListener('click', () => { if (!pending) onNew(); });
     ul.append(li);
   }
@@ -372,7 +386,7 @@ export function renderSessions(list, current, onPick, onNew, pending) {
   for (const s of sorted) {
     const li = el('li', 'session' + (s.key === current ? ' current' : ''));
     const head = el('div', 'head');
-    if (s.garage) head.append(el('span', 'garage', 'garage'));
+    if (s.garage) head.append(el('span', 'garage', tr('garage')));
     head.append(el('span', 'name', s.name || s.key));
     li.append(head);
     if (s.cwd) li.append(el('div', 'sub', shortPath(s.cwd)));

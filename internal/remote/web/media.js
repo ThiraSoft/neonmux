@@ -2,6 +2,7 @@
 // videos and documents the agent sent or linked. They come over the wire
 // piece by piece (media.go), each piece asked for, and are shown from memory.
 
+import { tr } from './i18n.js';
 import { T, fromB64u } from './wire.js';
 
 const WINDOW = 4;            // pieces asked ahead, per download
@@ -104,11 +105,11 @@ export function mediaKind(type) {
 
 export function sizeText(n) {
   if (n < 1000) return `${n} B`;
-  if (n < 1e6) return `${Math.round(n / 1e3)} KB`;
-  return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
+  if (n < 1e6) return tr('{n} KB', { n: Math.round(n / 1e3) });
+  return tr('{n} MB', { n: (n / 1e6).toFixed(n < 1e7 ? 1 : 0) });
 }
 
-export const mediaError = why => ({
+export const mediaError = why => tr({
   gone: 'No longer on the machine',
   'too big': 'Too big for the phone',
   lost: 'Connection lost, tap to try again',
@@ -345,14 +346,14 @@ export class MediaView {
       tile.job = null;
       tile.classList.remove('busy');
       const send = el('button', 'media-share', icon('share'));
-      send.setAttribute('aria-label', 'Share');
+      send.setAttribute('aria-label', tr('Share'));
       send.onclick = () => share(b.blob, f.name);
       const asFile = text => {
         note.textContent = text;
         go.onclick = () => share(b.blob, f.name);
         tile.replaceChildren(go);
       };
-      if (kind === 'file') { asFile('Ready, tap to open'); return; }
+      if (kind === 'file') { asFile(tr('Ready, tap to open')); return; }
       const player = el(kind);
       player.controls = true;
       player.preload = 'metadata';
@@ -362,7 +363,7 @@ export class MediaView {
           if (player.videoWidth) player.style.aspectRatio = `${player.videoWidth} / ${player.videoHeight}`;
         });
       }
-      player.onerror = () => { if (tile.contains(player)) this.resized(() => asFile('Not playable here, tap to open')); };
+      player.onerror = () => { if (tile.contains(player)) this.resized(() => asFile(tr('Not playable here, tap to open'))); };
       pointTo(player, b.url);
       tile.replaceChildren(player, el('div', 'media-under', el('small', '', f.name), send));
       // A long download outlives the tap: then the player's own button starts it.
@@ -373,7 +374,7 @@ export class MediaView {
       tile.classList.add('busy');
       note.textContent = `0 / ${sizeText(f.size)}`;
       tile.job = this.fetch(tile, entry, i, false, (got, size) => {
-        note.textContent = `${sizeText(got)} / ${sizeText(size)}, tap to cancel`;
+        note.textContent = tr('{got} / {size}, tap to cancel', { got: sizeText(got), size: sizeText(size) });
         fill.style.width = `${100 * got / Math.max(1, size)}%`;
       });
       go.onclick = tile.job.cancel;
@@ -405,7 +406,7 @@ export class MediaView {
       if (this.viewJob !== job) return;
       note.textContent = '';
       put(x);
-    }, e => { if (this.viewJob === job) note.textContent = e.message === 'cancelled' ? '' : 'Reduced image'; });
+    }, e => { if (this.viewJob === job) note.textContent = e.message === 'cancelled' ? '' : tr('Reduced image'); });
   }
 
   // zoom goes from the whole image to a large one around the tap, and back.

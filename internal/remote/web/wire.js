@@ -2,6 +2,8 @@
 // LE | JSON payload, at most 1 MiB. No DOM here: node runs this module too
 // (selftest.mjs).
 
+import { tr } from './i18n.js';
+
 export const PROTO = 1;
 export const MAX_PAYLOAD = 1 << 20;
 
@@ -114,9 +116,9 @@ export class FrameReader {
 // for an error about something else.
 export function newTermText(msg) {
   switch (msg) {
-    case 'new terminal: busy': return 'A terminal is already being opened';
-    case 'new terminal: too many': return 'Too many new terminals, wait a minute';
-    case 'new terminal: failed': return 'Could not open a terminal';
+    case 'new terminal: busy': return tr('A terminal is already being opened');
+    case 'new terminal: too many': return tr('Too many new terminals, wait a minute');
+    case 'new terminal: failed': return tr('Could not open a terminal');
   }
   return null;
 }

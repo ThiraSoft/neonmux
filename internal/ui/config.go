@@ -66,21 +66,23 @@ type Config struct {
 	AgentFlashDuration float64 `json:"agent_flash_duration"` // each flash, in seconds (0.1 to 5)
 
 	// Remote control from the phone (internal/remote), read by the daemon.
-	Remote         bool           `json:"remote"`           // enabled at daemon start
-	RemoteIdleOff  IdleOff        `json:"remote_idle_off"`  // minutes without a phone before it turns off (0: never)
-	RemotePort     int            `json:"remote_port"`      // UDP, WebTransport
-	RemotePagePort int            `json:"remote_page_port"` // 127.0.0.1, the page tailscale serve publishes
-	VoiceURL       string         `json:"voice_url"`        // the voice service (car mode, pane TTS)
-	VoiceProvider  string         `json:"voice_provider"`   // voice.Gladyss or voice.OpenAI
-	VoiceAPIKeyEnv string         `json:"voice_api_key_env"`
-	VoiceModel     string         `json:"voice_model"`
-	VoiceName      string         `json:"voice_name"`
-	VoiceSTTModel  string         `json:"voice_stt_model"`
-	VoiceOptions   map[string]any `json:"voice_options"`
-	VoiceLight     map[string]any `json:"voice_light"`           // the second voice, instead of voice_model, voice_name and voice_options
-	VoiceLightSTT  string         `json:"voice_light_stt_model"` // the transcription model that goes with it
-	VoiceTimeout   float64        `json:"voice_timeout"`         // seconds, 0 for the default
-	VoiceAnnounce  []string       `json:"voice_announce"`        // voice.Announces kinds, empty for none
+	Remote         bool                  `json:"remote"`           // enabled at daemon start
+	RemoteIdleOff  IdleOff               `json:"remote_idle_off"`  // minutes without a phone before it turns off (0: never)
+	RemotePort     int                   `json:"remote_port"`      // UDP, WebTransport
+	RemotePagePort int                   `json:"remote_page_port"` // 127.0.0.1, the page tailscale serve publishes
+	VoiceURL       string                `json:"voice_url"`        // the voice service (car mode, pane TTS)
+	VoiceProvider  string                `json:"voice_provider"`   // voice.Gladyss or voice.OpenAI
+	VoiceAPIKeyEnv string                `json:"voice_api_key_env"`
+	VoiceModel     string                `json:"voice_model"`
+	VoiceName      string                `json:"voice_name"`
+	VoiceSTTModel  string                `json:"voice_stt_model"`
+	VoiceOptions   map[string]any        `json:"voice_options"`
+	VoiceLight     map[string]any        `json:"voice_light"`           // the second voice, instead of voice_model, voice_name and voice_options
+	VoiceLightSTT  string                `json:"voice_light_stt_model"` // the transcription model that goes with it
+	Transcriptions []voice.Transcription `json:"transcriptions"`        // the transcription models to choose from, instead of the voices' own
+	Voices         []voice.Voice         `json:"voices"`                // the voices to choose from, instead of the voice_ keys above
+	VoiceTimeout   float64               `json:"voice_timeout"`         // seconds, 0 for the default
+	VoiceAnnounce  []string              `json:"voice_announce"`        // voice.Announces kinds, empty for none
 }
 
 // DefaultConfig returns the default settings.
@@ -127,6 +129,8 @@ func DefaultConfig() Config {
 		VoiceProvider:  voice.Gladyss,
 		VoiceOptions:   map[string]any{},
 		VoiceLight:     map[string]any{},
+		Voices:         []voice.Voice{},
+		Transcriptions: []voice.Transcription{},
 		VoiceAnnounce:  []string{voice.AnnounceWaiting, voice.AnnounceError},
 	}
 }
@@ -289,6 +293,24 @@ func (c *Config) checkRemote(warn string) string {
 		warn = joinWarn(warn, "voice_timeout negative, the default used")
 		c.VoiceTimeout = 0
 	}
+	seen := map[string]bool{}
+	c.Voices = slices.DeleteFunc(slices.Clone(c.Voices), func(v voice.Voice) bool {
+		if v.Label == "" || seen[v.Label] {
+			warn = joinWarn(warn, fmt.Sprintf("voices: %q is empty or used twice, ignored", v.Label))
+			return true
+		}
+		seen[v.Label] = true
+		return false
+	})
+	stts := map[string]bool{}
+	c.Transcriptions = slices.DeleteFunc(slices.Clone(c.Transcriptions), func(t voice.Transcription) bool {
+		if t.Label == "" || stts[t.Label] {
+			warn = joinWarn(warn, fmt.Sprintf("transcriptions: %q is empty or used twice, ignored", t.Label))
+			return true
+		}
+		stts[t.Label] = true
+		return false
+	})
 	if c.VoiceAnnounce == nil {
 		c.VoiceAnnounce = def.VoiceAnnounce // null
 	}
@@ -323,17 +345,34 @@ func (c Config) Voice() voice.Config {
 		Voice:    c.VoiceName,
 		STTModel: c.VoiceSTTModel,
 		Options:  c.VoiceOptions,
-		Light:    c.VoiceLight,
 
-		LightSTTModel: c.VoiceLightSTT,
+		Voices:            c.voices(),
+		Transcriptions:    c.Transcriptions,
+		TranscriptionFile: filepath.Join(server.StateDir(), "transcription"),
 		// One file for the daemon (the phone) and the window.
-		LightFile: filepath.Join(server.StateDir(), "voice-light"),
-		Timeout:   time.Duration(c.VoiceTimeout * float64(time.Second)),
+		ChoiceFile: filepath.Join(server.StateDir(), "voice"),
+		Timeout:    time.Duration(c.VoiceTimeout * float64(time.Second)),
 	}
 	if c.VoiceAPIKeyEnv != "" {
 		v.APIKey = os.Getenv(c.VoiceAPIKeyEnv)
 	}
 	return v
+}
+
+// voices are the voices to choose from: the list, or the usual voice and the
+// light one of the older keys.
+func (c Config) voices() []voice.Voice {
+	if len(c.Voices) > 0 || len(c.VoiceLight) == 0 {
+		return c.Voices
+	}
+	stt := c.VoiceLightSTT
+	if stt == "" {
+		stt = c.VoiceSTTModel
+	}
+	return []voice.Voice{
+		{Label: "HD", Model: c.VoiceModel, Name: c.VoiceName, STTModel: c.VoiceSTTModel, Options: c.VoiceOptions},
+		{Label: "Lite", STTModel: stt, Options: c.VoiceLight},
+	}
 }
 
 func joinWarn(warn, more string) string {

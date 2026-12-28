@@ -251,7 +251,7 @@ func (l *liveRun) read(ctx context.Context, rate int) {
 
 // stream does the request and reads its NDJSON response until the final line.
 func (l *liveRun) stream(ctx context.Context, rate int) (string, error) {
-	path := "/v1/audio/transcriptions/stream?rate=" + strconv.Itoa(rate) + "&model=" + url.QueryEscape(l.g.sttModel())
+	path := "/v1/audio/transcriptions/stream?rate=" + strconv.Itoa(rate) + "&model=" + url.QueryEscape(l.g.voice().STTModel)
 	req, err := l.g.newRequest(ctx, path, l.pr, "application/octet-stream")
 	if err != nil {
 		return "", err

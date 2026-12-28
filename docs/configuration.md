@@ -55,6 +55,8 @@ The config is **reloaded as soon as it is saved**, for example after `mod+,` ope
   "voice_options": {},
   "voice_light": {},
   "voice_light_stt_model": "",
+  "voices": [],
+  "transcriptions": [],
   "voice_timeout": 0,
   "voice_announce": ["waiting", "error"]
 }
@@ -91,8 +93,17 @@ The config is **reloaded as soon as it is saved**, for example after `mod+,` ope
 - `voice_api_key_env`: the environment variable that holds the service's API key, sent as a bearer token (`"OPENAI_API_KEY"` for OpenAI). The key itself never goes in the config.
 - `voice_model`, `voice_name`, `voice_stt_model`: the speech model, the voice and the transcription model. Empty, the provider's default: gladyss chooses for the first two and gets `kyutai` for the third (`voxtral` and `voxtral-cpu` are the others); `openai` gets `gpt-4o-mini-tts`, `alloy` and `whisper-1`.
 - `voice_options`: more fields of the speech request, sent as they are. For gladyss, `{"engine": "qwen", "autotune": true}` picks its Qwen3-TTS engine and its autotune.
-- `voice_light`: a second voice, the fields of its speech request, sent instead of `voice_model`, `voice_name` and `voice_options`. For gladyss, `{"engine": "pocket", "voice": "gladyss"}` speaks on the processor and leaves the graphics card free. Switch with the button beside the microphone in car mode, or "TTS: light voice on/off" in the palette; the choice holds for the whole machine. Empty (the default), there is no button.
+- `voice_light`: the short way to have two voices, shown as `HD` and `Lite` (`voices` below names them and takes more). It is a second voice, the fields of its speech request, sent instead of `voice_model`, `voice_name` and `voice_options`. For gladyss, `{"engine": "pocket", "voice": "gladyss"}` speaks on the processor and leaves the graphics card free. Switch with the button beside the microphone in car mode, or "TTS: next voice" in the palette; the choice holds for the whole machine. Empty (the default), there is no button.
 - `voice_light_stt_model`: the transcription model that goes with the light voice, empty to keep `voice_stt_model`. With a gladyss that has Voxtral, `"voice_stt_model": "voxtral"` and `"voice_light_stt_model": "voxtral-cpu"` listen on the card with the usual voice, and on the processor with the light one.
+- `voices`: the voices to choose from, as many as you like. Each has a `label`, the name its button shows, and what `voice_name`, `voice_model`, `voice_stt_model` and `voice_options` say of a single voice: `name`, `model`, `stt_model` and `options`. The list then replaces those keys and the `voice_light` ones. The first is used until another is chosen, with the button beside the microphone in car mode or "TTS: next voice" in the palette, for the whole machine. With gladyss, choosing a voice frees the graphics card of the models it does not use. Read when the daemon starts (`neonmux restart-server`).
+
+  ```json
+  "voices": [
+    { "label": "HD", "name": "nova", "stt_model": "voxtral", "options": { "engine": "qwen" } },
+    { "label": "CPU", "name": "gladyss", "stt_model": "voxtral-cpu", "options": { "engine": "pocket" } }
+  ]
+  ```
+- `transcriptions`: the transcription models to choose from, apart from the voice: a `label` and a `model` each. The list replaces the voices' `stt_model`. The first is used until another is chosen, on the phone, under the voices. With gladyss, `[{ "label": "CPU", "model": "voxtral-cpu" }, { "label": "GPU", "model": "voxtral" }]` chooses where Voxtral runs. Read when the daemon starts.
 - `voice_announce`: what the car mode announces of the agents, any of `"waiting"` (a permission, a question, a login), `"error"` and `"done"`. `[]` for nothing. The default leaves out `"done"`. Read when the daemon starts (`neonmux restart-server`).
 - `voice_timeout`: seconds the service may stay silent, before the speech starts or between two pieces, before the sentence is given up (default 15 with `0`). An engine that loads its model on the card at the first sentence needs more: 60 for gladyss's Qwen3-TTS.
 

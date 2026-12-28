@@ -2,6 +2,7 @@
 // the pairing connection can still carry Pair, the app's theme. No DOM:
 // node tests it.
 
+import { tr, currentLang } from './i18n.js';
 import { chromeVars } from './chrome.js';
 
 // placeMachine returns the record id to replace (or null for a new one)
@@ -88,10 +89,10 @@ export function chromeFor(choice, themes, lastSeen) {
 // ago is a short "5 min ago" for a past time t (ms).
 export function ago(t, now) {
   const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86400)} d ago`;
+  if (s < 60) return tr('just now');
+  if (s < 3600) return tr('{n} min ago', { n: Math.floor(s / 60) });
+  if (s < 86400) return tr('{n} h ago', { n: Math.floor(s / 3600) });
+  return tr('{n} d ago', { n: Math.floor(s / 86400) });
 }
 
 // machineDetails is the details sheet's rows, [label, value], for m;
@@ -99,14 +100,14 @@ export function ago(t, now) {
 export function machineDetails(m, now) {
   const rows = [];
   const addrs = m.addrs || [];
-  if (addrs.length) rows.push(['Addresses', addrs.join('\n')]);
-  if (m.port) rows.push(['Port', String(m.port)]);
-  if (m.lastAddr) rows.push(['Last address', m.lastAddr]);
-  if (m.used) rows.push(['Last used', ago(m.used, now)]);
-  if (m.reach) rows.push(['Last connection', (m.reach.ok ? 'worked, ' : 'failed, ') + ago(m.reach.at, now)]);
-  if (m.reach && !m.reach.ok && m.reach.why) rows.push(['Why', String(m.reach.why)]);
+  if (addrs.length) rows.push([tr('Addresses'), addrs.join('\n')]);
+  if (m.port) rows.push([tr('Port'), String(m.port)]);
+  if (m.lastAddr) rows.push([tr('Last address'), m.lastAddr]);
+  if (m.used) rows.push([tr('Last used'), ago(m.used, now)]);
+  if (m.reach) rows.push([tr('Last connection'), tr(m.reach.ok ? 'worked, {when}' : 'failed, {when}', { when: ago(m.reach.at, now) })]);
+  if (m.reach && !m.reach.ok && m.reach.why) rows.push([tr('Why'), String(m.reach.why)]);
   const na = Math.max(0, ...(m.hashes || []).map(h => h.na || 0));
-  if (na) rows.push(['Certificate', (na * 1000 < now ? 'expired ' : 'valid until ') + new Date(na * 1000).toLocaleDateString()]);
-  if (m.deviceId) rows.push(['Phone id', m.deviceId]);
+  if (na) rows.push([tr('Certificate'), tr(na * 1000 < now ? 'expired {date}' : 'valid until {date}', { date: new Date(na * 1000).toLocaleDateString(currentLang() === 'en' ? undefined : currentLang()) })]);
+  if (m.deviceId) rows.push([tr('Phone id'), m.deviceId]);
   return rows;
 }

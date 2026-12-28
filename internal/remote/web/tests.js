@@ -6,13 +6,14 @@ import {
   newScreen, applyFrame, screenText, parseQR, machineURL, parseHashes, validHashes, mergeAddrs, newTermText,
 } from './wire.js';
 import { sasCode, newResumeKey, resumeSig } from './auth.js';
+import { LANGS, TEXTS, tr, setLang, pickLang } from './i18n.js';
 import { drawBoxRune, isBoxRune } from './boxdraw.js';
 import { open, Conn } from './conn.js';
 import { signThenSend } from './deliver.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails, ago } from './machines.js';
 import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnder, fitPan, selectedLines } from './term.js';
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
-import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, usageView, readScale } from './ui.js';
+import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, isLong, usageView, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
 import { Downloads, mediaKind, sizeText } from './media.js';
 import { bandBins, follow, drop } from './spectrum.js';
@@ -34,6 +35,7 @@ const byTag = (nodes, tag) => {
 };
 
 export async function run(log) {
+  setLang('en'); // the texts checked below
   let pass = 0, fail = 0;
   const check = (name, ok, detail) => {
     if (ok) pass++; else fail++;
@@ -932,6 +934,19 @@ export async function run(log) {
     check('player: not speaking once the audio is over', was && !t.speaking);
     ctx.currentTime = 0;
   }
+  {
+    check('language: the choice, else the phone, else English', pickLang('fr', ['en-US']) === 'fr' && pickLang('', ['de-DE', 'fr-CA']) === 'fr'
+      && pickLang('', ['de']) === 'en' && pickLang('constructor', undefined) === 'en');
+    setLang('fr');
+    check('language: names go in the text', tr('{name} is not reachable', { name: 'golem $& {n}' }) === 'golem $& {n} est injoignable');
+    check('language: a text without translation stays', tr('zzz') === 'zzz' && tr('toString') === 'toString');
+    setLang('en');
+    // The same {names} on both sides, and nothing empty.
+    const names = s => (s.match(/\{\w+\}/g) || []).sort().join();
+    const bad = Object.keys(TEXTS).filter(l => !LANGS[l] || Object.entries(TEXTS[l]).some(([k, v]) => !v || names(k) !== names(v)));
+    check('language: translations keep the names', !bad.length, bad.join());
+  }
+  check('fold: only long messages', !isLong('short') && isLong('x'.repeat(1201)) && isLong('a\n'.repeat(31)));
   {
     // Seconds until Quiet ends a sound made of [seconds, level] parts, over a
     // steady noise; -1 if it never does.

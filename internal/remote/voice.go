@@ -172,13 +172,25 @@ func (o connVoiceOut) status(m VoiceStatusMsg) error {
 	return writeFrame(o.w, wVoiceStatus, m)
 }
 
-// voicePick is the voice the machine speaks with, nil when it has only one.
+// voicePick is the voice the machine speaks with and the model it listens
+// with, nil when there is no choice of either.
 func (r *Remote) voicePick() *VoicePickMsg {
 	sw, ok := r.voiceSvc.(voice.Switcher)
-	if !ok || !sw.HasLight() {
+	if !ok {
 		return nil
 	}
-	return &VoicePickMsg{Light: sw.Light()}
+	m := &VoicePickMsg{}
+	if labels := sw.Labels(); len(labels) > 1 {
+		m.Label, m.Labels = sw.Label(), labels
+		m.Light = m.Label != labels[0]
+	}
+	if stts := sw.Transcriptions(); len(stts) > 1 {
+		m.STT, m.STTs = sw.Transcription(), stts
+	}
+	if m.Labels == nil && m.STTs == nil {
+		return nil
+	}
+	return m
 }
 
 // follower returns the car mode follower of device, nil if none.

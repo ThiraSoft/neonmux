@@ -6,6 +6,7 @@ import { sasCode, createPasskey, regWire, getAssertion, newResumeKey, resumeSig 
 import { open } from './conn.js';
 import { signThenSend } from './deliver.js';
 import { startScan } from './pair.js';
+import { tr, translatePage, LANGS, langChoice, chooseLang, currentLang } from './i18n.js';
 import { Term, loadFonts } from './term.js';
 import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
@@ -13,7 +14,7 @@ import { Player, Recorder, audioSession, Awake, HeadsetButton, chime, LiveRecord
 import { Spectrum } from './spectrum.js';
 import { MediaView, placeBlocks } from './media.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
-import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, usageView, readScale } from './ui.js';
+import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, isLong, usageView, readScale } from './ui.js';
 
 const RESUME_WINDOW = 5 * 60 * 1000 - 15000; // resume.go: 5 min after the last disconnect
 const RESUME_LIFE = 12 * 3600 * 1000 - 60000; // resume.go: 12 h after issue
@@ -48,6 +49,7 @@ const S = {
   attempt: 0,        // bumps on every connect, so stale attempts give up
   veiled: false,     // the terminal is hidden until the next authentication
   reading: null,     // the terminal whose conversation the reading view shows
+  folds: new Map(),  // long messages folded or opened by hand: id -> folded
   sendNowId: null,   // the queued message whose Send now is shown
   car: null,         // the terminal the car mode follows (in the reading view)
   audio: null,       // the AudioContext of the car mode, made in a tap
@@ -69,6 +71,11 @@ const S = {
   sending: false,    // a recording went, the daemon has not said what it understood
   animTimer: 0,
   skipTimer: 0,
+  voices: [],        // the names of the machine's voices, and the one in use
+  voice: '',
+  stts: [],          // the same for its transcription models
+  stt: '',
+  voicesNamed: false, // the machine names them (else: light or not)
   downTimer: 0,      // before a message the voice service failed on is tried again
   authing: 0,        // a WebAuthn call is running: ignore visibility changes
   hiddenTimer: 0,
@@ -110,6 +117,7 @@ class HandshakeError extends Error {
 // ---- boot
 
 async function boot() {
+  translatePage(document.body);
   wireUI();
   setupViewport();
   setupSW();
@@ -470,7 +478,7 @@ function carAnimate() {
   mic.dataset.phase = phase;
   mic.className = 'mic ' + phase;
   if (S.spectrum) S.spectrum.wake();
-  if (!S.recording) mic.setAttribute('aria-label', phase === 'speaking' ? 'Stop' : 'Talk');
+  if (!S.recording) mic.setAttribute('aria-label', phase === 'speaking' ? tr('Stop') : tr('Talk'));
 }
 
 // heardSend types what was understood into the agent: the second tap on
@@ -526,7 +534,7 @@ function carStart() {
     return { node: null, who: '' };
   });
   S.spectrum.wake();
-  carStatus(S.audio ? '' : 'Pas de son sur ce navigateur');
+  carStatus(S.audio ? '' : tr('No sound in this browser'));
   send(T.Voice, { pane: S.car, on: true });
   S.carConn = S.online ? S.conn : null; // else told once connected (reopenCar)
   clearInterval(S.animTimer);
@@ -585,16 +593,38 @@ function carStop(tell = true) {
   if (S.term) S.term.resize(); // the band is whole again, for the next size sent
 }
 
-// voicePick shows which of the machine's two voices speaks: the usual one, or
-// the light one that leaves the graphics card alone. null: it has only one.
+// voicePick shows which of the machine's voices speaks, under the names its
+// config gives them, and keeps the choices for voiceTap. null: there is none.
+// An older machine has two voices and does not name them.
 function voicePick(v) {
   const btn = $('t-voice');
   btn.hidden = !v || typeof v.light !== 'boolean';
   if (btn.hidden) return;
-  S.light = v.light;
-  btn.textContent = v.light ? 'Légère' : 'HD';
+  const names = l => (Array.isArray(l) && l.length > 1 && l.every(x => typeof x === 'string') ? l : null);
+  S.stts = names(v.stts) || [];
+  S.stt = S.stts.length ? String(v.stt) : '';
+  const named = names(v.labels);
+  S.voicesNamed = !!named;
+  S.voices = named || (S.stts.length ? [] : ['HD', 'Lite']);
+  S.voice = named ? String(v.label) : v.light ? 'Lite' : 'HD';
+  const name = S.voices.length ? S.voice : S.stt;
+  btn.textContent = name;
   btn.classList.toggle('light', v.light);
-  btn.setAttribute('aria-label', v.light ? 'Voix légère, passer à la voix HD' : 'Voix HD, passer à la voix légère');
+  btn.setAttribute('aria-label', tr('Voice: {name}, tap to change', { name }));
+}
+
+// voiceTap goes to the other voice, or shows the choices when there are more.
+function voiceTap() {
+  const pick = l => carSend(T.VoicePick, S.voicesNamed ? { label: l } : { light: l !== S.voices[0] });
+  if (S.voices.length === 2 && !S.stts.length) {
+    pick(S.voices[S.voice === S.voices[0] ? 1 : 0]);
+    return;
+  }
+  const group = (text, list, now, fn) => ({ text, actions: list.map(l => ({ label: l, fn: () => fn(l), primary: l === now })) });
+  const groups = [];
+  if (S.voices.length) groups.push(group(tr('Voice'), S.voices, S.voice, pick));
+  if (S.stts.length) groups.push(group(tr('Transcription'), S.stts, S.stt, l => carSend(T.VoicePick, { stt: l })));
+  notice(groups[0].text, groups[0].actions, groups[1]);
 }
 
 // micPress is a press on the microphone, or on the play/pause button of a
@@ -617,7 +647,7 @@ function voiceStop() {
 
 function micUI() {
   $('t-mic').setAttribute('aria-pressed', String(S.recording));
-  $('t-mic').setAttribute('aria-label', S.recording ? 'Send' : 'Talk');
+  $('t-mic').setAttribute('aria-label', S.recording ? tr('Send') : tr('Talk'));
   $('t-mic-cancel').hidden = !S.recording;
 }
 
@@ -698,7 +728,7 @@ async function micStart() {
     S.player.release();
     S.outItem = null;
     chime(S.audio, 'failed');
-    carStatus('Micro refusé');
+    carStatus(tr('Microphone refused'));
     return;
   }
   if (S.recID !== id || !S.recording) { S.recorder.stop(); return; }
@@ -710,7 +740,7 @@ async function micStart() {
     if (S.recID !== id || !S.recording || blocks) return;
     S.audioBroken = true;
     micCancel();
-    carStatus('Micro coupé par une autre app : touche encore');
+    carStatus(tr('Microphone taken by another app: tap again'));
   }, 1500);
 }
 
@@ -768,7 +798,7 @@ function micCancel(tell = true) {
 
 // A message the voice service could not read is tried again after RETRY_DOWN.
 const RETRY_DOWN = 10000;
-const OUT_KEPT = 'Pas de réseau : le message partira au retour';
+const OUT_KEPT = tr('No network: the message will go when it is back');
 
 // outCut: the connection is gone. What was on its way waits for the next one.
 function outCut() {
@@ -787,7 +817,7 @@ async function outFlush() {
   if (!S.car || S.car !== S.key || !conn || S.carConn !== conn) return;
   if (S.outbox.expire(now())) {
     chime(S.audio, 'failed');
-    carStatus('Message trop ancien : rien n\'a été envoyé');
+    carStatus(tr('Message too old: nothing was sent'));
   }
   const it = S.outbox.next(S.machine ? S.machine.id : '', S.car);
   if (!it) return;
@@ -797,7 +827,7 @@ async function outFlush() {
   const id = S.recID;
   it.sent = id;
   S.sending = true;
-  carStatus('Envoi du message gardé…');
+  carStatus(tr('Sending the kept message…'));
   carAnimate();
   if (it.begun && S.once) {
     // The daemon may have it all: its text, or "need" (voiceStatus).
@@ -833,10 +863,10 @@ function outDone(it) {
 }
 
 const CAR_STATUS = {
-  empty: 'Rien entendu',
-  down: 'Voix indisponible',
-  blocked: 'Claude attend une réponse à l\'écran : rien n\'a été envoyé',
-  nohook: 'Pour que Claude te parle vraiment : neonmux voice-hook install',
+  empty: tr('Nothing heard'),
+  down: tr('Voice unavailable'),
+  blocked: tr('The agent waits for an answer on the screen: nothing was sent'),
+  nohook: tr('To have Claude speak for the ear: neonmux voice-hook install'),
 };
 
 function voiceStatus(msg) {
@@ -875,7 +905,7 @@ function voiceStatus(msg) {
     if (!it.cut) chime(S.audio, 'kept');
     it.cut = true;
     S.sending = S.outbox.busy();
-    carStatus('Voix indisponible : le message est gardé, nouvel essai bientôt');
+    carStatus(tr('Voice unavailable: the message is kept, trying again soon'));
     clearTimeout(S.downTimer);
     S.downTimer = setTimeout(outFlush, RETRY_DOWN);
     return;
@@ -909,7 +939,7 @@ function copyable(el) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'copy';
-  btn.setAttribute('aria-label', 'Copy');
+  btn.setAttribute('aria-label', tr('Copy'));
   btn.append(copyIcon());
   btn.addEventListener('click', () => {
     if (!navigator.clipboard) return;
@@ -952,7 +982,7 @@ function showUsage() {
     return e;
   };
   pill.className = 'usage-pill ' + v.level;
-  pill.setAttribute('aria-label', v.setup ? 'Usage, not set up' : `Usage ${v.pill}`);
+  pill.setAttribute('aria-label', v.setup ? tr('Usage, not set up') : tr('Usage {pill}', { pill: v.pill }));
   pill.replaceChildren(make('span', '', v.pill));
   const rows = v.rows.map(r => {
     const row = make('div', 'usage-row ' + r.level);
@@ -1033,14 +1063,52 @@ async function showChat(msg) {
       for (const el of div.querySelectorAll('pre, blockquote, table')) copyable(el);
     }
     if (b.queued) queuedMessage(div, b.id);
+    else if (b.role !== 'tool' && isLong(b.text)) foldable(div, b);
     blocks.push(div);
   }
+  for (const id of S.folds.keys()) if (!list.some(b => b.id === id)) S.folds.delete(id);
   if (S.sendNowId && !list.some(b => b.queued && b.id === S.sendNowId)) S.sendNowId = null;
   if (S.media) S.media.prune(new Set(list.filter(b => b.role === 'media').map(b => b.id)));
   placeBlocks(c, blocks);
   if (follow) c.scrollTop = c.scrollHeight;
   else c.scrollTop = top;
   bottomButton();
+}
+
+// foldable lets a long message fold to its first lines. The user's own start
+// folded (a compaction summary, a pasted log), the agent's start open. The
+// button stays in view while an open message scrolls.
+function foldable(div, b) {
+  const body = document.createElement('div');
+  body.className = 'fold-body';
+  body.append(...div.childNodes);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'fold';
+  const draw = folded => {
+    div.classList.toggle('folded', folded);
+    btn.textContent = folded ? tr('Show all') : tr('Fold');
+    btn.setAttribute('aria-expanded', String(!folded));
+  };
+  const set = folded => {
+    S.folds.set(b.id, folded);
+    draw(folded);
+    const c = $('t-chat');
+    // Folded from its middle: back to its first lines.
+    const above = div.getBoundingClientRect().top - c.getBoundingClientRect().top;
+    if (folded && above < 0) c.scrollTop += above - 12;
+    bottomButton();
+  };
+  draw(S.folds.has(b.id) ? S.folds.get(b.id) : b.role === 'user');
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    set(!div.classList.contains('folded'));
+  });
+  body.addEventListener('click', e => {
+    if (div.classList.contains('folded') && !e.target.closest('a, button')) set(false);
+  });
+  div.classList.add('foldable');
+  div.append(body, btn);
 }
 
 // queuedMessage dims a message still in the agent's queue: a tap on it shows
@@ -1051,7 +1119,7 @@ function queuedMessage(div, id) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'send-now';
-  btn.textContent = 'Send now';
+  btn.textContent = tr('Send now');
   btn.hidden = S.sendNowId !== id;
   btn.addEventListener('click', e => {
     e.stopPropagation();
@@ -1118,14 +1186,14 @@ function showLimit() {
   $('schedule-limit-box').hidden = !l;
   $('schedule-custom-label').hidden = !l;
   if (!l) {
-    $('schedule-title').textContent = 'Schedule command';
+    $('schedule-title').textContent = tr('Schedule command');
     return;
   }
   const app = appLabel(l.app);
-  $('schedule-title').textContent = `Resume ${app}`;
-  $('schedule-limit-app').textContent = `${app} limit`;
-  $('schedule-limit-reset').textContent = `resets ${l.reset_at}`;
-  $('schedule-limit-text').textContent = l.message || `${app} hit its usage limit.`;
+  $('schedule-title').textContent = tr('Resume {app}', { app });
+  $('schedule-limit-app').textContent = tr('{app} limit', { app });
+  $('schedule-limit-reset').textContent = tr('resets {at}', { at: l.reset_at });
+  $('schedule-limit-text').textContent = l.message || tr('{app} hit its usage limit.', { app });
   $('schedule-limit-time').textContent = l.resume_at;
   // The time field gets it too, for a change of command.
   const t = $('schedule-time');
@@ -1146,10 +1214,10 @@ function renderScheduled() {
     const txt = document.createElement('div');
     txt.className = 'scheduled-banner-txt';
     const more = mine.length > 1 ? ` · +${mine.length - 1}` : '';
-    txt.textContent = `${next.desc} at ${next.run_at} · in ${fmtIn(next.in_sec - elapsed)}${more}`;
+    txt.textContent = tr('{what} at {at} · in {in}{more}', { what: next.desc, at: next.run_at, in: fmtIn(next.in_sec - elapsed), more });
     const manage = document.createElement('span');
     manage.className = 'scheduled-banner-btn';
-    manage.textContent = 'Manage ›';
+    manage.textContent = tr('Manage ›');
     banner.replaceChildren(txt, manage);
     banner.hidden = false;
     banner.onclick = () => openScheduleSheet();
@@ -1177,7 +1245,7 @@ function renderScheduled() {
     time.textContent = j.run_at;
     const dur = document.createElement('span');
     dur.className = 'schedule-job-in';
-    dur.textContent = `in ${fmtIn(j.in_sec - elapsed)}`;
+    dur.textContent = tr('in {in}', { in: fmtIn(j.in_sec - elapsed) });
     title.append(time, dur);
     if (j.pane !== S.key) {
       const where = document.createElement('span');
@@ -1192,7 +1260,7 @@ function renderScheduled() {
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'schedule-job-cancel';
-    cancel.textContent = 'Cancel';
+    cancel.textContent = tr('Cancel');
     cancel.addEventListener('click', () => {
       cancel.disabled = true;
       cancel.textContent = '…';
@@ -1266,14 +1334,14 @@ async function connect(m, { reconnect = false } = {}) {
   setScreen('term');
   title();
   syncOffline();
-  status('t-status', S.connText ? '' : 'Connecting…');
+  status('t-status', S.connText ? '' : tr('Connecting…'));
 
   const hashes = validHashes(m.hashes || [], nowSec());
   if (!hashes.length) {
     S.live = false;
-    notice('Pair this machine again', [
-      { label: 'Pair a machine', fn: startPair, primary: true },
-      { label: 'Machines', fn: goHome },
+    notice(tr('Pair this machine again'), [
+      { label: tr('Pair a machine'), fn: startPair, primary: true },
+      { label: tr('Machines'), fn: goHome },
     ]);
     return;
   }
@@ -1283,7 +1351,7 @@ async function connect(m, { reconnect = false } = {}) {
   } catch (e) {
     if (attempt !== S.attempt) return;
     reach(m, false, e && e.why);
-    scheduleRetry(`${m.name} is not reachable, trying again…`);
+    scheduleRetry(tr('{name} is not reachable, trying again…', { name: m.name }));
     return;
   }
   if (attempt !== S.attempt) { conn.close(); return; }
@@ -1311,35 +1379,35 @@ function handshakeFailed(m, e, { reconnect }) {
   const code = e instanceof HandshakeError ? e.code : 'closed';
   if (code === 'resume') { S.live = true; connect(m, { reconnect: true }); return; }
   if (code === 'proto') {
-    notice(protoText(e.detail, m.name), [{ label: 'Machines', fn: goHome, primary: true }]);
+    notice(protoText(e.detail, m.name), [{ label: tr('Machines'), fn: goHome, primary: true }]);
     return;
   }
   if (code === 'busy') {
-    notice(`${m.name} has too many phones connected`, [
-      { label: 'Retry', fn: () => connect(m), primary: true },
-      { label: 'Machines', fn: goHome },
+    notice(tr('{name} has too many phones connected', { name: m.name }), [
+      { label: tr('Retry'), fn: () => connect(m), primary: true },
+      { label: tr('Machines'), fn: goHome },
     ]);
     return;
   }
   if (code === 'auth') {
-    notice(`${m.name} did not accept this phone`, [
-      { label: 'Retry', fn: () => connect(m), primary: true },
-      { label: 'Pair a machine', fn: startPair },
-      { label: 'Machines', fn: goHome },
+    notice(tr('{name} did not accept this phone', { name: m.name }), [
+      { label: tr('Retry'), fn: () => connect(m), primary: true },
+      { label: tr('Pair a machine'), fn: startPair },
+      { label: tr('Machines'), fn: goHome },
     ]);
     return;
   }
   if (code === 'cancel') {
-    notice(`Unlock ${m.name}`, [
-      { label: 'Unlock with Face ID', fn: () => connect(m), primary: true },
-      { label: 'Machines', fn: goHome },
+    notice(tr('Unlock {name}', { name: m.name }), [
+      { label: tr('Unlock with Face ID'), fn: () => connect(m), primary: true },
+      { label: tr('Machines'), fn: goHome },
     ]);
     return;
   }
   if (reconnect) { S.live = true; scheduleRetry(); return; }
-  notice(`Lost the connection to ${m.name}`, [
-    { label: 'Retry', fn: () => connect(m), primary: true },
-    { label: 'Machines', fn: goHome },
+  notice(tr('Lost the connection to {name}', { name: m.name }), [
+    { label: tr('Retry'), fn: () => connect(m), primary: true },
+    { label: tr('Machines'), fn: goHome },
   ]);
 }
 
@@ -1347,7 +1415,7 @@ function handshakeFailed(m, e, { reconnect }) {
 // without min and max, the version the daemon's Challenge announced.
 function protoText(d, name) {
   const daemonOlder = d.max !== undefined ? d.max < PROTO : d.challenge !== undefined && d.challenge < PROTO;
-  return daemonOlder ? `Update neonmux on ${name}` : 'Open the app at home to update it';
+  return daemonOlder ? tr('Update neonmux on {name}', { name }) : tr('Open the app at home to update it');
 }
 
 function errorOf(msg) {
@@ -1415,7 +1483,7 @@ async function handshake(conn, m, attempt) {
   let sent;
   try {
     sent = await signThenSend(sign, assertion => {
-      status('t-status', 'Connecting…');
+      status('t-status', tr('Connecting…'));
       return { assertion, session_pub: b64u(key.spki) };
     }, T.Auth, () => conn, reopen);
   } catch (e) {
@@ -1449,9 +1517,9 @@ function tapForFaceID(m, conn, get) {
     };
     const ask = () => {
       if (over) return;
-      notice(`Unlock ${m.name}`, [
+      notice(tr('Unlock {name}', { name: m.name }), [
         {
-          label: 'Unlock with Face ID', primary: true,
+          label: tr('Unlock with Face ID'), primary: true,
           fn: () => {
             signing = true;
             get().then(a => {
@@ -1466,7 +1534,7 @@ function tapForFaceID(m, conn, get) {
             });
           },
         },
-        { label: 'Machines', fn: () => { finish(); reject(new HandshakeError('closed')); goHome(); } },
+        { label: tr('Machines'), fn: () => { finish(); reject(new HandshakeError('closed')); goHome(); } },
       ]);
     };
     ask();
@@ -1548,7 +1616,7 @@ function scheduleRetry(text) {
   const d = RETRY[Math.min(S.retry, RETRY.length - 1)];
   S.retry++;
   status('t-status', '');
-  setConn(text || `Reconnecting to ${m.name}…`);
+  setConn(text || tr('Reconnecting to {name}…', { name: m.name }));
   S.retryTimer = setTimeout(() => {
     if (!document.hidden && S.live && S.machine === m) connect(m, { reconnect: true });
   }, d);
@@ -1622,16 +1690,16 @@ function onMessage({ type, msg }) {
       break;
     case T.Error:
       if (msg && typeof msg.msg === 'string' && msg.msg.startsWith('push: ')) {
-        pushHint(`This machine refused the subscription (${msg.msg.slice(6)})`);
+        pushHint(tr('This machine refused the subscription ({why})', { why: msg.msg.slice(6) }));
         break;
       }
       if (msg && newTermText(msg.msg) && S.newTerm) {
         newTermOver();
-        notice(newTermText(msg.msg), [{ label: 'OK', fn: () => {}, primary: true }]);
+        notice(newTermText(msg.msg), [{ label: tr('OK'), fn: () => {}, primary: true }]);
         break;
       }
       if (msg && msg.msg === 'frame too large') {
-        notice('This terminal is too large to show on the phone', [{ label: 'OK', fn: () => {}, primary: true }]);
+        notice(tr('This terminal is too large to show on the phone'), [{ label: tr('OK'), fn: () => {}, primary: true }]);
         break;
       }
       if (msg && msg.msg === 'session not found') {
@@ -1646,19 +1714,19 @@ function onMessage({ type, msg }) {
       clearTimeout(S.scheduleTimeout);
       const st = $('schedule-status');
       if (msg.error) {
-        st.textContent = msg.cancelled ? msg.error : `Error: ${msg.error}`;
+        st.textContent = msg.cancelled ? msg.error : tr('Error: {why}', { why: msg.error });
         st.className = 'hint schedule-status error';
         $('schedule-submit').disabled = false;
         $('schedule-limit-apply').disabled = false;
         break;
       }
       if (msg.cancelled) {
-        st.textContent = '✓ Cancelled';
+        st.textContent = tr('✓ Cancelled');
         st.className = 'hint schedule-status success';
-        setTimeout(() => { if (st.textContent === '✓ Cancelled') st.textContent = ''; }, 2000);
+        setTimeout(() => { if (st.textContent === tr('✓ Cancelled')) st.textContent = ''; }, 2000);
         break;
       }
-      st.textContent = `✓ ${msg.desc} at ${msg.run_at}`;
+      st.textContent = tr('✓ {what} at {at}', { what: msg.desc, at: msg.run_at });
       st.className = 'hint schedule-status success';
       setTimeout(() => {
         $('schedule-sheet').hidden = true;
@@ -1830,7 +1898,7 @@ function newTerm() {
   if (!S.conn || S.newTerm) return;
   S.newTerm = setTimeout(() => {
     newTermOver();
-    notice('Could not open a terminal', [{ label: 'OK', fn: () => {}, primary: true }]);
+    notice(tr('Could not open a terminal'), [{ label: tr('OK'), fn: () => {}, primary: true }]);
   }, NEW_TERM_WAIT);
   drawSessions();
   send(T.Size, S.term.fit());
@@ -1845,6 +1913,16 @@ function openSettings() {
   $('font-size').textContent = S.term.fontPx;
   $('settings-push').checked = S.push && pushSupported();
   $('settings-push').disabled = !pushSupported();
+  const auto = document.createElement('option');
+  auto.value = '';
+  auto.textContent = tr('Same as the phone');
+  $('settings-lang').replaceChildren(auto, ...Object.entries(LANGS).map(([v, name]) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = name;
+    return o;
+  }));
+  $('settings-lang').value = langChoice();
   pushHint();
   $('settings').hidden = false;
 }
@@ -1859,9 +1937,9 @@ const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in win
 function pushHint(text) {
   let t = text;
   if (t === undefined) {
-    if (!pushSupported()) t = 'Open neonmux from the home screen to get notifications.';
-    else if (S.machine && S.online && !S.pushOK) t = `Update neonmux on ${S.machine.name} to get its notifications.`;
-    else if (S.push) t = 'Encrypted for this phone, carried by Apple\'s push service. Each machine starts once you have connected to it.';
+    if (!pushSupported()) t = tr('Open neonmux from the home screen to get notifications.');
+    else if (S.machine && S.online && !S.pushOK) t = tr('Update neonmux on {name} to get its notifications.', { name: S.machine.name });
+    else if (S.push) t = tr('Encrypted for this phone, carried by Apple\'s push service. Each machine starts once you have connected to it.');
     else t = '';
   }
   $('settings-push-hint').textContent = t;
@@ -1901,7 +1979,7 @@ async function sendPush() {
   const v = await vapidKeys();
   send(T.PushSub, {
     endpoint: sub.endpoint, p256dh: b64u(sub.getKey('p256dh')), auth: b64u(sub.getKey('auth')),
-    vapid_pub: v.pub, vapid_priv: v.priv,
+    vapid_pub: v.pub, vapid_priv: v.priv, lang: currentLang(),
   });
 }
 
@@ -1913,14 +1991,14 @@ async function pushToggle(on) {
     try { perm = await Notification.requestPermission(); } catch { /* denied */ }
     if (perm !== 'granted') {
       box.checked = false;
-      pushHint('Notifications are off for this app: iOS Settings, Notifications, neonmux.');
+      pushHint(tr('Notifications are off for this app: iOS Settings, Notifications, neonmux.'));
       return;
     }
     try {
       await pushSubscription(true);
     } catch (e) {
       box.checked = false;
-      pushHint('Could not subscribe: ' + (e && e.message ? e.message : 'unknown error'));
+      pushHint(tr('Could not subscribe: {why}', { why: e && e.message ? e.message : '?' }));
       return;
     }
   } else {
@@ -1938,7 +2016,7 @@ async function pushToggle(on) {
 // ---- selection: a long press on the terminal picks lines (term.js)
 
 function showSelection(n) {
-  $('t-sel-n').textContent = n === 1 ? '1 line' : n + ' lines';
+  $('t-sel-n').textContent = n === 1 ? tr('1 line') : tr('{n} lines', { n });
   $('t-sel').hidden = n === 0;
 }
 
@@ -1971,7 +2049,7 @@ function startPair() {
   $('pair-scan').hidden = false;
   status('pair-status', '');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    status('pair-status', 'No camera available');
+    status('pair-status', tr('No camera available'));
     return;
   }
   const scan = startScan($('pair-video'));
@@ -1981,7 +2059,7 @@ function startPair() {
     if (p.cancelled) return;
     let q;
     try { q = parseQR(text); } catch {
-      status('pair-status', 'This is not a neonmux pairing code');
+      status('pair-status', tr('This is not a neonmux pairing code'));
       setTimeout(() => { if (S.pairing === p) startPair(); }, 1500);
       return;
     }
@@ -1991,14 +2069,14 @@ function startPair() {
     $('pair-name').hidden = false;
     pairConnect(p);
   }, e => {
-    if (!p.cancelled) status('pair-status', 'Camera: ' + (e && e.message ? e.message : 'unavailable'));
+    if (!p.cancelled) status('pair-status', tr('Camera: {why}', { why: e && e.message ? e.message : '?' }));
   });
 }
 
 // pairConnect opens the connection while the name is typed, so the tap on
 // Continue can start the passkey creation at once (iOS wants the gesture).
 function pairConnect(p) {
-  status('pair-status', 'Connecting…');
+  status('pair-status', tr('Connecting…'));
   p.state = 'connecting';
   p.conn = null;
   p.nonce = null;
@@ -2028,7 +2106,7 @@ function pairConnect(p) {
       status('pair-status', protoText(e.detail, p.q.name));
       return;
     }
-    status('pair-status', `${p.q.name || 'The machine'} is not reachable`);
+    status('pair-status', tr('{name} is not reachable', { name: p.q.name || tr('The machine') }));
   });
 }
 
@@ -2089,12 +2167,12 @@ function pairContinue(ev) {
     $('pair-code').hidden = true;
     S.pairing = null;
     const refused = e instanceof HandshakeError;
-    const text = e instanceof PairLost ? `Lost the connection to ${machineName}`
+    const text = e instanceof PairLost ? tr('Lost the connection to {name}', { name: machineName })
       : refused && e.code === 'proto' ? protoText({ ...e.detail, challenge: p.ch.proto }, machineName)
-        : refused ? 'The computer refused the pairing' : 'Pairing cancelled';
+        : refused ? tr('The computer refused the pairing') : tr('Pairing cancelled');
     notice(text, [
-      { label: 'Pair a machine', fn: startPair, primary: true },
-      { label: 'Machines', fn: goHome },
+      { label: tr('Pair a machine'), fn: startPair, primary: true },
+      { label: tr('Machines'), fn: goHome },
     ]);
   });
 }
@@ -2160,6 +2238,10 @@ function wireUI() {
     if (e.target === $('usage-sheet')) $('usage-sheet').hidden = true;
   });
   $('settings-close').addEventListener('click', () => { $('settings').hidden = true; });
+  $('settings-lang').addEventListener('change', e => {
+    chooseLang(e.target.value);
+    location.reload(); // every text is made again; the connection resumes
+  });
   $('settings-push').addEventListener('change', e => pushToggle(e.target.checked));
   $('t-conn-home').addEventListener('click', goHome);
   $('t-banner').addEventListener('click', () => {
@@ -2208,7 +2290,7 @@ function wireUI() {
   });
   $('t-mic').addEventListener('click', micPress);
   $('t-mic-cancel').addEventListener('click', () => micCancel());
-  $('t-voice').addEventListener('click', () => carSend(T.VoicePick, { light: !S.light }));
+  $('t-voice').addEventListener('click', voiceTap);
   $('t-car-exit').addEventListener('click', () => {
     // Left on purpose: it does not come back with the next connection.
     setCarWanted(S.car, false);
@@ -2284,9 +2366,9 @@ function wireUI() {
   $('mdetail-forget').addEventListener('click', () => {
     const m = S.detail;
     if (!m) return;
-    notice(`Forget ${m.name}? Pair it again to use it.`, [
-      { label: 'Cancel', fn: () => {} },
-      { label: 'Forget', fn: () => { $('mdetail').hidden = true; forget(m); }, primary: true },
+    notice(tr('Forget {name}? Pair it again to use it.', { name: m.name }), [
+      { label: tr('Cancel'), fn: () => {} },
+      { label: tr('Forget'), fn: () => { $('mdetail').hidden = true; forget(m); }, primary: true },
     ]);
   });
   $('sheet-machines').addEventListener('click', goHome);
@@ -2356,19 +2438,19 @@ function wireUI() {
     text = (text || '').trim();
     const status = $('schedule-status');
     if (!at || !text) {
-      status.textContent = !at ? 'When? +5m, 17:21…' : 'What to type?';
+      status.textContent = !at ? tr('When? +5m, 17:21…') : tr('What to type?');
       status.className = 'hint schedule-status error';
       return;
     }
     if (!S.conn) return;
     status.className = 'hint schedule-status';
-    status.textContent = 'Scheduling…';
+    status.textContent = tr('Scheduling…');
     scheduleBusy(true);
     send(T.Schedule, { at, text, pane: S.key });
     clearTimeout(S.scheduleTimeout);
     S.scheduleTimeout = setTimeout(() => {
       if (!$('schedule-sheet').hidden) {
-        status.textContent = 'No answer from the machine';
+        status.textContent = tr('No answer from the machine');
         status.className = 'hint schedule-status error';
         scheduleBusy(false);
       }
@@ -2511,7 +2593,7 @@ function wireUI() {
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) cc.addEventListener(ev, ccOff);
   cc.addEventListener('click', () => {
     if (ccSent) return;
-    if (!ccAgain) { hint('Hold ^C to send it'); return; }
+    if (!ccAgain) { hint(tr('Hold ^C to send it')); return; }
     ccAgainOff();
     clearMods();
     if (S.key) send(T.Keys, { names: [KEYS.ctrlc] });
@@ -2635,7 +2717,7 @@ function setupViewport() {
 // app's own files (fonts and jsQR left out), fetched past the cache. Keep in
 // step with FILES in sw.js (TestWebDevFilesInSW).
 const DEV_FILES = ['/', '/app.css', '/manifest.json', '/app.js', '/ui.js', '/store.js', '/machines.js', '/wire.js',
-  '/auth.js', '/conn.js', '/deliver.js', '/pair.js', '/term.js', '/boxdraw.js', '/chrome.js', '/md.js', '/voice.js', '/voice-worklet.js', '/spectrum.js', '/media.js', '/themes.json', '/sw.js'];
+  '/auth.js', '/conn.js', '/deliver.js', '/i18n.js', '/pair.js', '/term.js', '/boxdraw.js', '/chrome.js', '/md.js', '/voice.js', '/voice-worklet.js', '/spectrum.js', '/media.js', '/themes.json', '/sw.js'];
 
 async function buildID(v) {
   if (!/devel|dirty/.test(v)) return v;
