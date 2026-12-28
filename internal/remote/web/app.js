@@ -660,6 +660,7 @@ function carAudio() {
   if (!AC) return;
   if (S.audio) S.audio.close().catch(() => {});
   if (S.player) S.player.stop();
+  if (S.recorder) S.recorder.close();
   audioSession('playback');
   S.audio = new AC();
   S.player = new Player(S.audio);
@@ -713,7 +714,9 @@ async function micStart() {
       rec.push(f);
       if (!S.hearing && S.recID === id && S.recording && hasSound(f)) {
         S.hearing = true;
-        chime(S.audio, 'open'); // now, not at the press: words said before are lost
+        // Now, not at the press: words said before are lost. A little later,
+        // for iOS to be done changing its audio mode.
+        chime(S.audio, 'open', 0.15);
         carAnimate();
         quiet = new Quiet(S.audio.sampleRate);
       }
@@ -753,10 +756,6 @@ function micSend(known = '') {
   clearTimeout(S.recTimer);
   S.recording = false;
   micUI();
-  S.recorder.stop();
-  // The microphone may have left the context suspended (iOS): playback
-  // must go on.
-  if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
   if (S.liveRec) S.liveRec.end();
   S.liveRec = null;
   const item = S.outItem;
@@ -774,10 +773,20 @@ function micSend(known = '') {
   }
   S.sending = S.outbox.busy();
   carAnimate();
-  chime(S.audio, item.cut && !S.conn ? 'kept' : 'close');
-  S.headset.keep();
+  micClose(item.cut && !S.conn ? 'kept' : 'close');
   S.player.release();
   outFlush();
+}
+
+// micClose plays the chime name, then closes the microphone.
+function micClose(name) {
+  S.recorder.stop(chime(S.audio, name), () => {
+    // The microphone may have left the context suspended, and the silence
+    // of the headset's button paused (iOS): playback must go on.
+    if (!S.car) return;
+    if (S.audio.state !== 'running') S.audio.resume().catch(() => {});
+    S.headset.keep();
+  });
 }
 
 function micCancel(tell = true) {
@@ -785,12 +794,10 @@ function micCancel(tell = true) {
   clearTimeout(S.recTimer);
   S.recording = false;
   micUI();
-  S.recorder.stop();
   S.liveRec = null;
   if (tell) carSend(T.Record, { id: S.recID, cancel: true });
-  chime(S.audio, 'failed');
+  micClose('failed');
   S.outItem = null;
-  S.headset.keep();
   S.player.release();
   carStatus('');
   outFlush();

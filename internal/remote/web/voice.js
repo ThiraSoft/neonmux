@@ -342,23 +342,31 @@ export const CHIMES = {
   kept: [990, 660, 440], sent: [660, 880, 1320],
 };
 
-// chime plays one of them on ctx.
-export function chime(ctx, name) {
-  if (!ctx || ctx.state !== 'running') return;
-  let at = ctx.currentTime + 0.02;
-  for (const f of CHIMES[name]) {
+// A note swells and fades along half a cosine: a straight or short ramp
+// clicks. The next one starts while it fades.
+const NOTE = 0.15, SWELL = 0.03, FADE = 0.07;
+const curve = (from, to) => Float32Array.from({ length: 64 }, (_, i) => from + (to - from) * (1 - Math.cos(Math.PI * i / 63)) / 2);
+
+// chime plays one of them on ctx, wait seconds from now (none at all, and a
+// note would start in its middle). It returns when it is over, in ms.
+export function chime(ctx, name, wait = 0.04) {
+  if (!ctx || ctx.state !== 'running') return 0;
+  let at = ctx.currentTime + wait;
+  const notes = CHIMES[name];
+  notes.forEach((f, i) => {
     const osc = ctx.createOscillator(), gain = ctx.createGain();
     osc.frequency.value = f;
-    gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(0.25, at + 0.01);
-    gain.gain.setValueAtTime(0.25, at + 0.07);
-    gain.gain.linearRampToValueAtTime(0, at + 0.09);
+    gain.gain.value = 0;
+    gain.gain.setValueCurveAtTime(curve(0, 0.22), at, SWELL);
+    gain.gain.setValueCurveAtTime(curve(0.22, 0), at + NOTE - FADE, FADE);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(at);
-    osc.stop(at + 0.1);
-    at += 0.09;
-  }
+    osc.stop(at + NOTE + 0.02);
+    // The same note twice stays two notes.
+    at += notes[i + 1] === f ? NOTE : NOTE - FADE / 2;
+  });
+  return Math.ceil((at + FADE / 2 - ctx.currentTime) * 1000);
 }
 
 // KEEP_MS is how long a message waits for the network: older, it would reach
@@ -505,6 +513,7 @@ export class Recorder {
     this.stream = null;
     this.node = null;
     this.tap = null; // an AnalyserNode that hears the microphone
+    this.closing = null; // the microphone stop() has yet to close
   }
 
   // start calls onSamples(block) with each block of floats the worklet sends.
@@ -513,6 +522,7 @@ export class Recorder {
       this.ctx.nmxWorklet = this.ctx.audioWorklet.addModule('/voice-worklet.js');
     }
     await this.ctx.nmxWorklet;
+    this.close(false);
     audioSession('play-and-record');
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
     this.input = this.ctx.createMediaStreamSource(this.stream);
@@ -523,13 +533,30 @@ export class Recorder {
     this.node.connect(this.ctx.destination); // silent: pulls the worklet
   }
 
-  // stop ends the capture.
-  stop() {
+  // stop ends the capture. The microphone itself closes after ms, for a
+  // chime to end first: iOS changes its audio mode then, and cuts or clicks
+  // what plays. then is called once it is closed.
+  stop(after = 0, then = null) {
     if (this.node) { this.node.port.onmessage = null; this.node.disconnect(); }
     if (this.input) this.input.disconnect();
-    if (this.stream) for (const t of this.stream.getTracks()) t.stop();
+    const stream = this.stream;
     this.node = this.input = this.stream = null;
+    this.close(false);
+    this.closing = { stream, then, timer: after ? setTimeout(() => this.close(), after) : 0 };
+    if (!after) this.close();
+  }
+
+  // close closes the microphone stop() left open. Without playback, another
+  // recording is about to begin.
+  close(playback = true) {
+    const c = this.closing;
+    if (!c) return;
+    this.closing = null;
+    clearTimeout(c.timer);
+    if (c.stream) for (const t of c.stream.getTracks()) t.stop();
+    if (!playback) return;
     audioSession('playback'); // the replies sound as media again
+    if (c.then) c.then();
   }
 }
 
