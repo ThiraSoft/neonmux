@@ -11,6 +11,7 @@ import { chromeVars, applyChrome } from './chrome.js';
 import * as store from './store.js';
 import { Player, Recorder, audioSession, Awake, LiveRecord, hushed, RECORD_MAX_MS, carPhase, partialShown, hasSound } from './voice.js';
 import { Spectrum } from './spectrum.js';
+import { MediaView, placeBlocks } from './media.js';
 import { placeMachine, pairConnUsable, pairReopen, PAIR_TTL, cleanThemes, themeChoice, migrateTheme, chromeFor, machineDetails } from './machines.js';
 import { $, show, notice, hideNotice, status, renderMachines, renderSessions, renderThemes, renderDetails, nextSessionKey, prevSessionKey, sortedSessions, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, usageView, readScale } from './ui.js';
 
@@ -52,6 +53,7 @@ const S = {
   audio: null,       // the AudioContext of the car mode, made in a tap
   player: null,
   recorder: null,
+  media: null,       // the files of the conversation (media.js)
   spectrum: null,    // the bars around the microphone (spectrum.js)
   awake: null,
   recID: 0,          // the recording being made or sent
@@ -366,6 +368,7 @@ function startReading() {
   if (!S.key || !S.conn || S.veiled) return;
   S.reading = S.key;
   setReadWanted(S.key, true);
+  if (S.media) S.media.clear();
   $('t-chat').replaceChildren();
   $('t-chat').hidden = false;
   $('band').classList.add('reading');
@@ -389,6 +392,7 @@ function stopReading(tell = true) {
   if (!S.reading) return;
   if (tell && S.conn) send(T.Reading, { pane: S.reading, on: false });
   S.reading = null;
+  if (S.media) S.media.clear();
   S.usage = null;
   S.usageSetup = false;
   showUsage();
@@ -767,6 +771,19 @@ function showUsage() {
   $('usage-rows').replaceChildren(...rows);
 }
 
+// mediaView is made with the first file shown.
+function mediaView() {
+  S.media = S.media || new MediaView({
+    send, root: $('t-chat'), viewer: $('viewer'),
+    resized(change) {
+      const follow = chatAtBottom();
+      change();
+      if (follow) $('t-chat').scrollTop = $('t-chat').scrollHeight;
+    },
+  });
+  return S.media;
+}
+
 async function showChat(msg) {
   if (!S.reading || !msg || msg.pane !== S.reading) return;
   S.usage = msg.usage || null;
@@ -804,6 +821,10 @@ async function showChat(msg) {
     }
   }
   for (const b of list) {
+    if (b.role === 'media') {
+      blocks.push(mediaView().block(b));
+      continue;
+    }
     const div = document.createElement('div');
     div.className = 'msg ' + b.role;
     if (b.role === 'tool') div.textContent = b.names.join(' · ');
@@ -815,7 +836,8 @@ async function showChat(msg) {
     blocks.push(div);
   }
   if (S.sendNowId && !list.some(b => b.queued && b.id === S.sendNowId)) S.sendNowId = null;
-  c.replaceChildren(...blocks);
+  if (S.media) S.media.prune(new Set(list.filter(b => b.role === 'media').map(b => b.id)));
+  placeBlocks(c, blocks);
   if (follow) c.scrollTop = c.scrollHeight;
   else c.scrollTop = top;
   bottomButton();
@@ -1304,6 +1326,7 @@ function startSession(conn) {
 function onClosed(conn) {
   if (conn !== S.conn) return;
   S.conn = null;
+  if (S.media) S.media.down.reset();
   S.online = false;
   syncOffline();
   newTermOver();
@@ -1364,6 +1387,9 @@ function onMessage({ type, msg }) {
       break;
     case T.Chat:
       showChat(msg);
+      break;
+    case T.MediaChunk:
+      if (S.media) S.media.down.chunk(msg);
       break;
     case T.Audio:
       if (S.car && S.player) S.player.push(msg);
@@ -2021,7 +2047,7 @@ function wireUI() {
     }, { passive: true });
     $('t-chat').addEventListener('touchend', e => {
       const t = e.changedTouches[0];
-      if (moved || e.touches.length || !t || e.target.closest('button, a')) return;
+      if (moved || e.touches.length || !t || e.target.closest('button, a, audio, video')) return;
       const now = performance.now();
       if (now - lastTap < 300 && Math.hypot(t.clientX - lastX, t.clientY - lastY) < 30) {
         lastTap = 0;
@@ -2406,7 +2432,7 @@ function setupViewport() {
 // app's own files (fonts and jsQR left out), fetched past the cache. Keep in
 // step with FILES in sw.js (TestWebDevFilesInSW).
 const DEV_FILES = ['/', '/app.css', '/manifest.json', '/app.js', '/ui.js', '/store.js', '/machines.js', '/wire.js',
-  '/auth.js', '/conn.js', '/deliver.js', '/pair.js', '/term.js', '/boxdraw.js', '/chrome.js', '/md.js', '/voice.js', '/voice-worklet.js', '/spectrum.js', '/themes.json', '/sw.js'];
+  '/auth.js', '/conn.js', '/deliver.js', '/pair.js', '/term.js', '/boxdraw.js', '/chrome.js', '/md.js', '/voice.js', '/voice-worklet.js', '/spectrum.js', '/media.js', '/themes.json', '/sw.js'];
 
 async function buildID(v) {
   if (!/devel|dirty/.test(v)) return v;

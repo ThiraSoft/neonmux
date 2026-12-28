@@ -51,9 +51,11 @@ type claudeLine struct {
 			Kind string `json:"kind"`
 		} `json:"origin"`
 	} `json:"attachment"`
-	Operation string          `json:"operation"` // a queue-operation line
-	Timestamp string          `json:"timestamp"`
-	Content   json.RawMessage `json:"content"` // top-level, of a queue-operation line
+	Operation string `json:"operation"` // a queue-operation line
+	Timestamp string `json:"timestamp"`
+	// ToolUseResult is the outcome of a tool in the tool's own shape.
+	ToolUseResult json.RawMessage `json:"toolUseResult"`
+	Content       json.RawMessage `json:"content"` // top-level, of a queue-operation line
 }
 
 // claudeBlock is one block of a message's content: the text shown, the name
@@ -63,6 +65,8 @@ type claudeBlock struct {
 	Text     string `json:"text"`
 	Name     string `json:"name"`
 	Thinking string `json:"thinking"`
+	ID       string `json:"id"`          // of a tool_use
+	ToolUse  string `json:"tool_use_id"` // of a tool_result
 }
 
 // claudeChat tails the transcript of one Claude Code process. One reader per
@@ -80,6 +84,8 @@ type claudeChat struct {
 	// delivered holds the texts that left the queue and whose delivery (an
 	// attachment or a user line) is still to come: it was shown already.
 	delivered map[string]int
+	// sending maps a SendUserFile call without its result yet to its entry.
+	sending map[string]string
 }
 
 // queuedItem is one message in Claude's queue. id is the entry showing it, ""
@@ -174,6 +180,7 @@ func (c *claudeChat) start(s claudeSession) {
 	c.list = nil
 	c.queue = nil
 	c.delivered = nil
+	c.sending = nil
 	c.offset = 0
 	c.bytesRead = 0
 	c.path = ""
@@ -256,7 +263,7 @@ func (c *claudeChat) parseLine(line []byte) bool {
 		content = []claudeBlock{{Type: "text", Text: s}}
 	}
 
-	blockIdx := 0
+	blockIdx, sent := 0, false
 	for _, b := range content {
 		switch b.Type {
 		case "text":
@@ -280,14 +287,44 @@ func (c *claudeChat) parseLine(line []byte) bool {
 			c.add(Entry{ID: blockID(l.UUID, blockIdx), Role: "assistant", Text: Clip(t)})
 			blockIdx++
 		case "tool_use":
-			c.add(Entry{ID: blockID(l.UUID, blockIdx), Role: "tool", Text: b.Name})
+			id := blockID(l.UUID, blockIdx)
+			c.add(Entry{ID: id, Role: "tool", Text: b.Name})
 			blockIdx++
+			if b.Name == sendFileTool && b.ID != "" {
+				if c.sending == nil {
+					c.sending = make(map[string]string)
+				}
+				c.sending[b.ID] = id
+			}
+		case "tool_result":
+			id, ok := c.sending[b.ToolUse]
+			if !ok || l.Type != "user" {
+				continue
+			}
+			delete(c.sending, b.ToolUse)
+			sent = c.showSent(id, l.ToolUseResult) || sent
 		default:
-			// tool_result and anything else stay out.
+			// Anything else stays out.
 		}
 	}
 	// Not the length: at Max, an entry in pushes one out.
-	return blockIdx > 0
+	return blockIdx > 0 || sent
+}
+
+// showSent turns the tool entry id into the files its call sent. It says
+// whether the entry list changed: a call that failed stays a tool's name.
+func (c *claudeChat) showSent(id string, result json.RawMessage) bool {
+	caption, m := sentFiles(result)
+	if m == nil {
+		return false
+	}
+	for i := range c.list {
+		if c.list[i].ID == id {
+			c.list[i] = Entry{ID: id, Role: "media", Text: Clip(caption), Media: m}
+			return true
+		}
+	}
+	return false
 }
 
 // queueOp follows Claude's queue: an enqueue shows the message at once, as
@@ -383,8 +420,6 @@ func blockID(uuid string, idx int) string {
 	return fmt.Sprintf("%s#%d", uuid, idx)
 }
 
-// add keeps e as the last entry, at most Max of them: the phone shows the
-// end of the conversation, and the beginning is long gone from its screen.
 // isClaudeCommand reports whether s is a command Claude Code wrote in place
 // of the user's message (<command-name>, <local-command-...>), which the
 // phone has no use for.

@@ -302,8 +302,8 @@ func (f *Follower) pollChat() {
 			hushed, sawUser = false, true
 		case "assistant":
 			if !hushed {
-				// Codex has no hook to ask for a spoken answer: its answers are read whole.
-				say = append(say, Sentences(SpokenText(e.Text, f.full || name == "codex"))...)
+				// Codex and Gemini have no hook to ask for a spoken answer: theirs are read whole.
+				say = append(say, Sentences(SpokenText(e.Text, f.full || name == "codex" || name == "agy"))...)
 			}
 		}
 	}

@@ -28,9 +28,11 @@ var forbiddenSinks = []*regexp.Regexp{
 	regexp.MustCompile(`\blocation\s*=([^=]|$)`),
 }
 
-// The only URL assignments allowed, all literal, per file.
+// The only URL assignments allowed, per file: literal ones, and the blob:
+// URLs of the conversation's files, checked by pointTo in media.js.
 var allowedSinks = map[string][]string{
-	"web/pair.js": {"s.src = '/vendor/jsQR.js'"},
+	"web/pair.js":  {"s.src = '/vendor/jsQR.js'"},
+	"web/media.js": {"if (e.tagName === 'A') e.href = url;", "else e.src = url;"},
 	// markdown-it's parser states keep their source text in a field named
 	// src: strings, not URLs.
 	"web/vendor/markdown-it.mjs": {"this.src = e,", "e.src = t;"},
@@ -164,7 +166,7 @@ func TestWebWireConstants(t *testing.T) {
 		"LimitQuery": wLimitQuery, "Limit": wLimit, "Bottom": wBottom,
 		"Reading": wReading, "Chat": wChat,
 		"Voice": wVoice, "Record": wRecord, "Audio": wAudio, "VoiceStop": wVoiceStop, "VoiceStatus": wVoiceStatus,
-		"VoicePick": wVoicePick,
+		"VoicePick": wVoicePick, "Media": wMedia, "MediaChunk": wMediaChunk,
 	}
 	if len(js) != len(goTypes) {
 		t.Errorf("wire.js has %d types, wire.go %d", len(js), len(goTypes))

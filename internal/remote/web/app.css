@@ -977,6 +977,43 @@ button:active { filter: brightness(1.3); }
 }
 #t-send:disabled { opacity: 0.4; }
 
+/* ---- the files of the conversation (media.js) */
+
+.media { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.chat .media .caption { margin: 0; }
+.media button { font: inherit; color: inherit; touch-action: pan-y; }
+.media-img { position: relative; width: min(100%, 260px); aspect-ratio: 4 / 3; padding: 0; border: 1px solid var(--soft); border-radius: 12px; overflow: hidden; background: var(--panel); }
+.media-img img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.media-img.loading { animation: nmx-wait 1.4s ease-in-out infinite alternate; }
+.media-img.failed { display: flex; flex-direction: column; justify-content: center; padding: 12px; }
+@keyframes nmx-wait { from { opacity: 1; } to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .media-img.loading { animation: none; } }
+.media small { color: var(--dim); font-size: 0.8em; }
+.media-file { width: 100%; }
+.media-go, .media-file.gone { position: relative; width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; text-align: left; background: var(--panel); border: 1px solid var(--soft); border-radius: 12px; overflow: hidden; }
+.media-file.gone { opacity: 0.6; }
+.media-file svg { width: 24px; height: 24px; flex: none; }
+.media-go svg { color: var(--cyan); }
+.media-text { min-width: 0; display: flex; flex-direction: column; }
+.media-text b, .media-img b { font-weight: 600; font-size: 0.93em; line-height: 1.35; }
+.media-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; }
+.media-bar i { display: block; height: 100%; width: 0; background: var(--cyan); }
+.media-file audio { display: block; width: 100%; }
+.media-file video { display: block; max-width: 100%; max-height: 60vh; border-radius: 12px; background: #000; }
+.media-under { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.media-share { display: flex; padding: 10px; border: 0; background: none; }
+.media-share svg { width: 20px; height: 20px; }
+
+.viewer { position: fixed; inset: 0; z-index: 12; display: flex; flex-direction: column; background: #000; color: #fff; padding-top: env(safe-area-inset-top); }
+.viewer-bar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 16px; }
+.viewer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.viewer-note { font-size: 13px; opacity: 0.7; }
+.viewer-bar button { display: flex; padding: 12px; border: 0; background: none; color: inherit; }
+.viewer-bar svg { width: 22px; height: 22px; }
+.viewer-box { flex: 1; min-height: 0; display: flex; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+.viewer-box img { margin: auto; max-width: 100%; max-height: 100%; }
+.viewer-box img.zoomed { max-width: none; max-height: none; flex: none; }
+
 /* ---- overlays */
 
 .sheet, .notice {

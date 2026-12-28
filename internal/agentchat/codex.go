@@ -112,6 +112,8 @@ func (c *codexChat) parseLine(line []byte, offset int64) bool {
 			Item                struct {
 				Type    string
 				Content []struct{ Type, Text string }
+				Kind    string
+				Saved   string `json:"savedPath"`
 			}
 		}
 	}
@@ -155,6 +157,13 @@ func (c *codexChat) parseLine(line []byte, offset int64) bool {
 			role = "user"
 		case "AgentMessage":
 			role = "assistant"
+		case "Extension":
+			if p.Item.Kind != "image_gen.generation" || !filepath.IsAbs(p.Item.Saved) {
+				return false
+			}
+			c.add(Entry{ID: fmt.Sprintf("%s:%d", c.thread, offset), Role: "media",
+				Media: &Media{Files: []File{newFile(p.Item.Saved, "", 0)}}})
+			return true
 		default:
 			return false
 		}

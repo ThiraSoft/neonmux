@@ -1,5 +1,5 @@
 // Package agentchat reads the conversation of a coding agent running in a
-// terminal (Claude Code, agentkit, Codex) from the files the agent writes,
+// terminal (Claude Code, agentkit, Codex, Gemini's Antigravity CLI) from the files the agent writes,
 // without asking the agent anything. The phone's reading view and the voice
 // followers use it.
 package agentchat
@@ -12,10 +12,12 @@ import (
 // Entry is one message of an agent conversation.
 type Entry struct {
 	ID   string `json:"id"`   // stable within the conversation
-	Role string `json:"role"` // "user", "assistant" or "tool"
+	Role string `json:"role"` // "user", "assistant", "tool" or "media" (files sent, Text their caption)
 	Text string `json:"text"` // markdown for user and assistant, the tool name for tool
 	// Queued: a user message waiting in the agent's queue, not delivered yet.
 	Queued bool `json:"queued,omitempty"`
+	// Media: the files of a media entry, or those an assistant message links to.
+	Media *Media `json:"media,omitempty"`
 }
 
 // Source follows one agent session and returns its last entries.
@@ -36,6 +38,7 @@ type Dirs struct {
 	Claude   string // Claude Code's config directory
 	Agentkit string // agentkit's, in Claude Code's layout
 	Codex    string // Codex's home
+	Gemini   string // Antigravity CLI's
 }
 
 // DefaultDirs returns the directories the agents use: $CLAUDE_CONFIG_DIR,
@@ -52,10 +55,15 @@ func DefaultDirs() Dirs {
 		}
 		return filepath.Join(home, name)
 	}
+	gemini := ""
+	if home != "" {
+		gemini = filepath.Join(home, ".gemini", "antigravity-cli")
+	}
 	return Dirs{
 		Claude:   dir("CLAUDE_CONFIG_DIR", ".claude"),
 		Agentkit: dir("AGENTKIT_HOME", ".agentkit"),
 		Codex:    dir("CODEX_HOME", ".codex"),
+		Gemini:   gemini,
 	}
 }
 
@@ -63,7 +71,7 @@ func DefaultDirs() Dirs {
 // can be read.
 func Has(name string) bool {
 	switch name {
-	case "claude", "agentkit", "codex":
+	case "claude", "agentkit", "codex", "agy":
 		return true
 	}
 	return false
@@ -81,6 +89,8 @@ func Open(name string, pid int, dirs Dirs, title func() string) Source {
 		return newClaudeChat(dirs.Agentkit, pid)
 	case "codex":
 		return newCodexChat(dirs.Codex, title)
+	case "agy":
+		return newGeminiChat(dirs.Gemini, pid)
 	}
 	return nil
 }

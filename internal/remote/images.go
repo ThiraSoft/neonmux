@@ -239,11 +239,15 @@ func prepareImage(img vt.Image) (data []byte, w, h int, err error) {
 	if err != nil {
 		return nil, 0, 0, err
 	}
+	return encodeForPhone(raw, isImageOpaque(raw, img.Format))
+}
+
+// encodeForPhone is prepareImage once the image is decoded.
+func encodeForPhone(raw image.Image, opaque bool) (data []byte, w, h int, err error) {
 	w, h = imageRefSize(raw.Bounds().Dx(), raw.Bounds().Dy())
 	if w <= 0 || h <= 0 {
 		return nil, 0, 0, errImageData
 	}
-	opaque := isImageOpaque(raw, img.Format)
 
 	for {
 		var m image.Image = raw

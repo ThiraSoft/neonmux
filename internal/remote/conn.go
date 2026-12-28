@@ -759,6 +759,10 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 	}
 	defer stopChat()
 
+	// The files the chat shows, sent piece by piece as the phone asks.
+	media := newMediaServer(rw)
+	defer media.close()
+
 	// writeChat writes one Chat, dropping its oldest entries until the
 	// payload fits in a frame. Entries is never null on the wire.
 	writeChat := func(m ChatMsg) {
@@ -766,6 +770,7 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 		if m.Entries == nil {
 			m.Entries = []agentchat.Entry{}
 		}
+		media.show(m.Entries)
 		_ = writeFrame(rw, wChat, m)
 	}
 
@@ -1622,6 +1627,12 @@ func (r *Remote) serveConn(ctx context.Context, rw io.ReadWriteCloser, origin st
 					case <-connDone:
 					}
 				}()
+
+			case wMedia:
+				var mm MediaMsg
+				if err := json.Unmarshal(res.payload, &mm); err == nil {
+					media.ask(mm)
+				}
 
 			case wReading:
 				var rm ReadingMsg

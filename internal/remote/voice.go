@@ -243,7 +243,7 @@ func (r *Remote) voiceOn(device, pane string, out connVoiceOut) {
 		}
 	}
 	f.Attach(out)
-	if r.host.Foreground(pane) != "codex" && !voicehook.Installed(filepath.Join(r.chatDirs.Claude, "settings.json")) {
+	if fg := r.host.Foreground(pane); fg != "codex" && fg != "agy" && !voicehook.Installed(filepath.Join(r.chatDirs.Claude, "settings.json")) {
 		_ = out.status(VoiceStatusMsg{Kind: "nohook"})
 	}
 	if r.voiceSvc == nil {

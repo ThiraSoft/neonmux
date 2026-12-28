@@ -262,7 +262,8 @@ export function chatAvailable(sessions, key) {
 
 // chatBlocks groups a chat's entries for the reading view: the tool calls
 // in a row make one line of their names, the rest one block each. A user
-// message still queued keeps queued: true.
+// message still queued keeps queued: true. Files (media) are a block of their
+// own, so that their node can stay while the text around is drawn again.
 export function chatBlocks(entries) {
   const out = [];
   for (const e of entries || []) {
@@ -273,10 +274,18 @@ export function chatBlocks(entries) {
       else out.push({ role: 'tool', id: e.id, names: [e.text] });
       continue;
     }
+    const files = e.media && Array.isArray(e.media.files) ? e.media.files.filter(f => f && typeof f.name === 'string') : [];
+    const media = { role: 'media', id: e.id, text: '', files };
+    if (e.role === 'media') {
+      if (files.length) out.push({ ...media, text: e.text });
+      continue;
+    }
     const b = { role: e.role === 'user' ? 'user' : 'assistant', id: e.id, text: e.text };
     // A message still in the agent's queue: shown dimmed, it can be sent now.
     if (b.role === 'user' && e.queued === true) b.queued = true;
     out.push(b);
+    // The files a message links to come under it.
+    if (files.length) out.push(media);
   }
   return out;
 }

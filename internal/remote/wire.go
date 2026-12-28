@@ -53,6 +53,8 @@ const (
 	wVoiceStop      uint8 = 39 // daemon -> phone: stop playing, drop what is queued
 	wVoiceStatus    uint8 = 40 // daemon -> phone: the line under the microphone
 	wVoicePick      uint8 = 41 // both ways: the machine's voice, usual or light
+	wMedia          uint8 = 42 // phone -> daemon: a piece of a file of the chat
+	wMediaChunk     uint8 = 43 // daemon -> phone: that piece
 )
 
 // wireProto is the protocol version sent in Challenge and version.json.
@@ -200,6 +202,31 @@ type ChatMsg struct {
 	// UsageSetup: Claude Code tells its usage only once `neonmux status-line
 	// install` was run on the machine, and it was not.
 	UsageSetup bool `json:"usage_setup,omitempty"`
+}
+
+// MediaMsg asks for a piece of a file the chat shows: file File of entry
+// Entry, from Offset. Preview takes an image light enough to show at once in
+// place of the file. Req is the phone's own number for the download.
+type MediaMsg struct {
+	Req     uint32 `json:"req"`
+	Entry   string `json:"entry"`
+	File    int    `json:"file"`
+	Offset  int64  `json:"offset"`
+	Preview bool   `json:"preview,omitempty"`
+}
+
+// MediaChunkMsg answers it, or says why not in Error: "gone" (not on the
+// machine any more), "too big", "not shown" (the chat has no such file) or
+// "failed". Size is of the whole; Ver changes with the file, so that a phone
+// never puts pieces of two versions together.
+type MediaChunkMsg struct {
+	Req    uint32   `json:"req"`
+	Offset int64    `json:"offset"`
+	Size   int64    `json:"size"`
+	Type   string   `json:"type,omitempty"`
+	Ver    string   `json:"ver,omitempty"`
+	Data   b64Bytes `json:"data"`
+	Error  string   `json:"error,omitempty"`
 }
 
 // VoiceMsg turns the car mode of the phone on (or moves it to Pane) or off;

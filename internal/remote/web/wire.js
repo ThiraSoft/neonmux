@@ -14,6 +14,7 @@ export const T = Object.freeze({
   ScheduleList: 28, ScheduleJobs: 29, ScheduleCancel: 30,
   LimitQuery: 31, Limit: 32, Bottom: 33, Reading: 34, Chat: 35,
   Voice: 36, Record: 37, Audio: 38, VoiceStop: 39, VoiceStatus: 40, VoicePick: 41,
+  Media: 42, MediaChunk: 43,
 });
 
 const enc = new TextEncoder();

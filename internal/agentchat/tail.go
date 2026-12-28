@@ -103,7 +103,12 @@ func readAt(path string, off, n int64) ([]byte, error) {
 	return data, nil
 }
 
+// add keeps e as the last entry, at most Max of them: the phone shows the
+// end of the conversation. An assistant message gets the files it links to.
 func (c *chatTail) add(e Entry) {
+	if e.Role == "assistant" && e.Media == nil {
+		e.Media = linkedFiles(e.Text)
+	}
 	c.list = append(c.list, e)
 	if over := len(c.list) - Max; over > 0 {
 		c.list = c.list[over:]

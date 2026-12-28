@@ -14,6 +14,7 @@ import { Term, MAX_IMAGES, ImageLRU, shownImages, blend, wheelMessages, cellUnde
 import { chromeVars, contrast, CHROME_DEFAULTS } from './chrome.js';
 import { nextSessionKey, prevSessionKey, shortPath, waitText, agentBadge, agentClass, panePosition, blockedElsewhere, quickReplies, paneJobs, fmtIn, appLabel, chatAvailable, chatBlocks, usageView, readScale } from './ui.js';
 import { mdTree, toDOM, stripDetailMarkers } from './md.js';
+import { Downloads, mediaKind, sizeText } from './media.js';
 import { bandBins, follow, drop } from './spectrum.js';
 import { downsample, pcmToFloat, Player, Upsampler, RECORD_RATE, RECORD_MAX_MS, LIVE_CHUNK, Resampler, LiveRecord, hushed, HUSH_MS, partialShown, hasSound, carPhase } from './voice.js';
 
@@ -762,6 +763,54 @@ export async function run(log) {
     check('reading: a queued user message stays queued, nothing else does', same(q, [
       { role: 'user', id: 'q', text: 'wait', queued: true }, { role: 'assistant', id: 'a', text: 'x' },
     ]), JSON.stringify(q));
+  }
+
+  // ---- files of the conversation
+  {
+    const files = [{ name: 'a.png', type: 'image/png', size: 3 }];
+    const m = chatBlocks([{ id: 's', role: 'media', text: 'two', media: { files } }, { id: 'a', role: 'assistant', text: 'x', media: { files } },
+      { id: 'e', role: 'media', text: 'none' }]);
+    check('media: files sent, files linked under their message', same(m, [
+      { role: 'media', id: 's', text: 'two', files }, { role: 'assistant', id: 'a', text: 'x' }, { role: 'media', id: 'a', text: '', files },
+    ]), JSON.stringify(m));
+    check('media: kinds', same(['image/png', 'image/heic', 'video/mp4', 'audio/wav', 'application/pdf', ''].map(mediaKind),
+      ['image', 'file', 'video', 'audio', 'file', 'file']));
+    check('media: sizes', same([5, 2100, 3600000, 38536871].map(sizeText), ['5 B', '2 KB', '3.6 MB', '39 MB']));
+
+    const src = range(0, 100);
+    const answer = (q, over = {}) => ({ req: q.req, offset: q.offset, size: 100, type: 'image/png', ver: 'v', data: b64u(src.subarray(q.offset, q.offset + 10)), ...over });
+    const why = p => p.then(() => 'ok', e => e.message);
+    let asked = [];
+    const dl = new Downloads((type, msg) => { if (type === T.Media) asked.push(msg); });
+    const one = dl.get({ entry: 'e', file: 0 });
+    check('media: the first piece is asked alone', asked.length === 1 && asked[0].offset === 0);
+    let most = 0;
+    while (asked.length) {
+      most = Math.max(most, asked.length);
+      dl.chunk(answer(asked.pop())); // the last asked answers first
+    }
+    const blob = await one.promise;
+    check('media: pieces in any order make the file', same([...new Uint8Array(await blob.arrayBuffer())], [...src]) && blob.type === 'image/png');
+    check('media: four pieces asked ahead', most === 4, String(most));
+
+    const four = [0, 1, 2, 3].map(file => dl.get({ entry: 'e', file }));
+    check('media: three downloads at once', asked.length === 3);
+    four[0].cancel();
+    check('media: one given up lets the next in', await why(four[0].promise) === 'cancelled' && asked.length === 4);
+    dl.chunk(answer(asked[0])); // late, for the one given up
+    check('media: a late piece is ignored', asked.length === 4);
+    const q = asked[1];
+    dl.chunk(answer(q));
+    dl.chunk(answer({ req: q.req, offset: 10 }, { ver: 'w' }));
+    check('media: a file rewritten meanwhile fails', await why(four[1].promise) === 'changed');
+    dl.chunk({ req: asked[2].req, error: 'gone' });
+    check('media: a deleted file says so', await why(four[2].promise) === 'gone');
+    dl.reset();
+    check('media: a lost connection ends the rest', await why(four[3].promise) === 'lost' && dl.active.size === 0);
+    asked = [];
+    const empty = dl.get({ entry: 'e', file: 0 });
+    dl.chunk({ req: asked[0].req, offset: 0, size: 0, ver: 'v', data: '' });
+    check('media: an empty file', (await empty.promise).size === 0);
   }
 
   // ---- markdown
