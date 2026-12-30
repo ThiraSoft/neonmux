@@ -27,6 +27,7 @@ export const TEXTS = {
     'Usage, not set up': 'Consommation, pas configurée',
     'Usage {pill}': 'Consommation {pill}',
     'Show all': 'Tout afficher',
+    'Images the agent looked at': 'Images regardées par l\'agent',
     'Fold': 'Replier',
     'Send now': 'Envoyer maintenant',
     'Schedule command': 'Programmer une commande',

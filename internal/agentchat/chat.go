@@ -12,17 +12,17 @@ import (
 // Entry is one message of an agent conversation.
 type Entry struct {
 	ID   string `json:"id"`   // stable within the conversation
-	Role string `json:"role"` // "user", "assistant", "tool" or "media" (files sent, Text their caption)
+	Role string `json:"role"` // "user", "assistant", "tool", "media" (files sent, Text their caption) or "seen" (images the agent looked at)
 	Text string `json:"text"` // markdown for user and assistant, the tool name for tool
 	// Queued: a user message waiting in the agent's queue, not delivered yet.
 	Queued bool `json:"queued,omitempty"`
-	// Media: the files of a media entry, or those an assistant message links to.
+	// Media: the files of a media or seen entry, or those an assistant message links to.
 	Media *Media `json:"media,omitempty"`
 }
 
 // Source follows one agent session and returns its last entries.
 type Source interface {
-	// Entries returns the last entries, at most Max besides the tool calls,
+	// Entries returns the last entries, at most Max besides the tool calls and images seen,
 	// oldest first.
 	// changed is false when nothing new was read since the last call.
 	Entries() (list []Entry, changed bool, err error)
@@ -31,6 +31,7 @@ type Source interface {
 const (
 	Max      = 40       // messages and files kept
 	maxTools = 400      // tool calls kept among them
+	maxSeen  = 60       // tool results with images kept among them
 	textMax  = 64 << 10 // bytes of one entry's text
 	tailMax  = 64 << 20 // bytes read at most from the end of a transcript on the first read: tool results fill most of it
 )

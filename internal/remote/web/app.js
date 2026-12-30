@@ -1062,6 +1062,10 @@ async function showChat(msg) {
       blocks.push(mediaView().block(b));
       continue;
     }
+    if (b.role === 'seen') {
+      blocks.push(mediaView().strip(b));
+      continue;
+    }
     const div = document.createElement('div');
     div.className = 'msg ' + b.role;
     if (b.role === 'tool') div.textContent = b.names.join(' · ');
@@ -1075,7 +1079,7 @@ async function showChat(msg) {
   }
   for (const id of S.folds.keys()) if (!list.some(b => b.id === id)) S.folds.delete(id);
   if (S.sendNowId && !list.some(b => b.queued && b.id === S.sendNowId)) S.sendNowId = null;
-  if (S.media) S.media.prune(new Set(list.filter(b => b.role === 'media').map(b => b.id)));
+  if (S.media) S.media.prune(new Set(list.filter(b => b.role === 'media' || b.role === 'seen').map(b => b.id)));
   placeBlocks(c, blocks);
   if (follow) c.scrollTop = c.scrollHeight;
   else c.scrollTop = top;

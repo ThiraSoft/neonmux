@@ -2,6 +2,7 @@ package agentchat
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +23,8 @@ type codexChat struct {
 	indexSize int64
 	names     map[string]string
 	thread    string
-	usage     Usage // of thread, as last written
+	usage     Usage    // of thread, as last written
+	viewed    []string // names of the images looked at whose content is to come
 }
 
 // newCodexChat returns the reader of a Codex TUI whose terminal title is
@@ -97,6 +99,7 @@ func (c *codexChat) Entries() ([]Entry, bool, error) {
 		c.chatTail = chatTail{path: paths[0]}
 		c.thread = id
 		c.usage = Usage{}
+		c.viewed = nil
 	}
 	changed, err := c.readNew(c.parseLine)
 	return c.list, changed || switched, err
@@ -114,6 +117,7 @@ func (c *codexChat) parseLine(line []byte, offset int64) bool {
 				Content []struct{ Type, Text string }
 				Kind    string
 				Saved   string `json:"savedPath"`
+				Path    string
 			}
 		}
 	}
@@ -132,6 +136,17 @@ func (c *codexChat) parseLine(line []byte, offset int64) bool {
 			name = "image_generation"
 		case "local_shell_call":
 			name = "local_shell"
+		case "function_call_output", "custom_tool_call_output":
+			if !bytes.Contains(line, []byte(`"input_image"`)) {
+				return false
+			}
+			m := seenImages(c.path, line, offset, c.viewed)
+			c.viewed = nil
+			if m == nil {
+				return false
+			}
+			c.add(Entry{ID: fmt.Sprintf("%s:%d", c.thread, offset), Role: "seen", Media: m})
+			return true
 		}
 		if strings.TrimSpace(name) == "" {
 			return false
@@ -157,6 +172,9 @@ func (c *codexChat) parseLine(line []byte, offset int64) bool {
 			role = "user"
 		case "AgentMessage":
 			role = "assistant"
+		case "ImageView":
+			c.viewed = append(c.viewed, filepath.Base(p.Item.Path))
+			return false
 		case "Extension":
 			if p.Item.Kind != "image_gen.generation" || !filepath.IsAbs(p.Item.Saved) {
 				return false

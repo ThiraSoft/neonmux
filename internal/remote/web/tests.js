@@ -775,6 +775,15 @@ export async function run(log) {
     check('media: files sent, files linked under their message', same(m, [
       { role: 'media', id: 's', text: 'two', files }, { role: 'assistant', id: 'a', text: 'x' }, { role: 'media', id: 'a', text: '', files },
     ]), JSON.stringify(m));
+    const [a, b] = [{ name: 'a.png', type: 'image/png' }, { name: 'b.png', type: 'image/png' }];
+    const s = chatBlocks([{ id: '1', role: 'tool', text: 'Read' }, { id: '2', role: 'seen', text: '', media: { files: [a, b] } },
+      { id: '3', role: 'tool', text: 'Bash' }, { id: '4', role: 'seen', text: '', media: { files: [b] } }, { id: '5', role: 'assistant', text: 'x' },
+      { id: '6', role: 'seen', text: '', media: { files: [a] } }, { id: '7', role: 'tool', text: 'Edit' }]);
+    check('media: images looked at make one strip between two messages', same(s, [
+      { role: 'tool', id: '1', names: ['Read', 'Bash'] },
+      { role: 'seen', id: '2', images: [{ entry: '2', file: 0, f: a }, { entry: '2', file: 1, f: b }, { entry: '4', file: 0, f: b }] },
+      { role: 'assistant', id: '5', text: 'x' }, { role: 'tool', id: '7', names: ['Edit'] }, { role: 'seen', id: '6', images: [{ entry: '6', file: 0, f: a }] },
+    ]), JSON.stringify(s));
     check('media: kinds', same(['image/png', 'image/heic', 'video/mp4', 'audio/wav', 'application/pdf', ''].map(mediaKind),
       ['image', 'file', 'video', 'audio', 'file', 'file']));
     check('media: sizes', same([5, 2100, 3600000, 38536871].map(sizeText), ['5 B', '2 KB', '3.6 MB', '39 MB']));

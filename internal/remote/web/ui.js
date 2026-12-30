@@ -271,18 +271,30 @@ export function chatAvailable(sessions, key) {
 // chatBlocks groups a chat's entries for the reading view: the tool calls
 // in a row make one line of their names, the rest one block each. A user
 // message still queued keeps queued: true. Files (media) are a block of their
-// own, so that their node can stay while the text around is drawn again.
+// own, so that their node can stay while the text around is drawn again. The
+// images an agent looked at (seen) between two messages make one strip, under
+// the line of its tool calls.
 export function chatBlocks(entries) {
   const out = [];
+  let tools = null, seen = null; // of the work under way, since the last message
   for (const e of entries || []) {
     if (!e || typeof e.text !== 'string') continue;
     if (e.role === 'tool') {
-      const last = out[out.length - 1];
-      if (last && last.role === 'tool') last.names.push(e.text);
-      else out.push({ role: 'tool', id: e.id, names: [e.text] });
+      if (tools) tools.names.push(e.text);
+      else {
+        tools = { role: 'tool', id: e.id, names: [e.text] };
+        out.splice(seen ? out.length - 1 : out.length, 0, tools);
+      }
       continue;
     }
     const files = e.media && Array.isArray(e.media.files) ? e.media.files.filter(f => f && typeof f.name === 'string') : [];
+    if (e.role === 'seen') {
+      if (!files.length) continue;
+      if (!seen) out.push(seen = { role: 'seen', id: e.id, images: [] });
+      files.forEach((f, file) => seen.images.push({ entry: e.id, file, f }));
+      continue;
+    }
+    tools = seen = null;
     const media = { role: 'media', id: e.id, text: '', files };
     if (e.role === 'media') {
       if (files.length) out.push({ ...media, text: e.text });

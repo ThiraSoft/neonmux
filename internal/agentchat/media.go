@@ -26,6 +26,7 @@ type File struct {
 	H    int    `json:"h,omitempty"`
 	Gone bool   `json:"gone,omitempty"` // not on the machine any more
 	Path string `json:"-"`
+	In   Embed  `json:"-"` // where in Path, when that is a transcript
 }
 
 const (

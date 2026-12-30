@@ -993,6 +993,13 @@ button:active { filter: brightness(1.3); }
 @media (prefers-reduced-motion: reduce) { .media-img.loading { animation: none; } }
 .media small { color: var(--dim); font-size: 0.8em; }
 .media-file { width: 100%; }
+.media.seen { flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x pan-y; }
+.media.seen::-webkit-scrollbar { display: none; }
+.media.seen button { touch-action: pan-x pan-y; }
+.media.seen .media-img, .media.seen .media-file { flex: none; width: 84px; height: 84px; aspect-ratio: auto; border-radius: 10px; }
+.media.seen .media-img img { object-fit: cover; }
+.media.seen .media-img.failed, .media.seen .media-file { padding: 6px; overflow: hidden; font-size: 0.65em; }
+.media.seen .media-file svg { display: none; }
 .media-go, .media-file.gone { position: relative; width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; text-align: left; background: var(--panel); border: 1px solid var(--soft); border-radius: 12px; overflow: hidden; }
 .media-file.gone { opacity: 0.6; }
 .media-file svg { width: 24px; height: 24px; flex: none; }

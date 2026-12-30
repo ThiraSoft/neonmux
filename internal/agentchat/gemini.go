@@ -111,12 +111,19 @@ func (c *geminiChat) Entries() ([]Entry, bool, error) {
 	return c.list, changed || switched, nil
 }
 
+// geminiMedia is a file a step gave the model: a copy agy made.
+type geminiMedia struct {
+	Mime string `json:"mime_type"`
+	URI  string `json:"uri"`
+}
+
 func (c *geminiChat) parseLine(line []byte) bool {
 	var l struct {
-		Step    int    `json:"step_index"`
-		Source  string `json:"source"`
-		Type    string `json:"type"`
-		Content string `json:"content"`
+		Step    int           `json:"step_index"`
+		Source  string        `json:"source"`
+		Type    string        `json:"type"`
+		Content string        `json:"content"`
+		Media   []geminiMedia `json:"media"`
 		Tools   []struct {
 			Name string `json:"name"`
 		} `json:"tool_calls"`
@@ -146,6 +153,11 @@ func (c *geminiChat) parseLine(line []byte) bool {
 			}
 		}
 		return n > 0
+	case l.Source == "MODEL":
+		if m := seenFiles(l.Media); m != nil {
+			c.add(Entry{ID: id, Role: "seen", Media: m})
+			return true
+		}
 	}
 	return false
 }

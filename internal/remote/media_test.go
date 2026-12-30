@@ -24,7 +24,7 @@ func fetch(t *testing.T, path string, preview bool) ([]byte, MediaChunkMsg) {
 	t.Helper()
 	var got []byte
 	for {
-		c := job(path, MediaMsg{Offset: int64(len(got)), Preview: preview}).answer()
+		c := job(path, MediaMsg{Offset: int64(len(got)), Preview: preview}).answer(&embedCache{})
 		if c.Error != "" {
 			t.Fatal(c.Error)
 		}
@@ -79,7 +79,7 @@ func TestMediaErrors(t *testing.T) {
 		{"too big", job(big, MediaMsg{}), "too big"},
 		{"never shown", mediaJob{}, "not shown"},
 	} {
-		if got := tc.j.answer().Error; got != tc.want {
+		if got := tc.j.answer(&embedCache{}).Error; got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -95,7 +95,7 @@ func TestMediaVersion(t *testing.T) {
 		if err := os.Chtimes(p, at, at); err != nil {
 			t.Fatal(err)
 		}
-		return job(p, MediaMsg{}).answer().Ver
+		return job(p, MediaMsg{}).answer(&embedCache{}).Ver
 	}
 	at := time.Now()
 	if a, b := write("one", at), write("two", at.Add(time.Second)); a == b {
@@ -158,5 +158,45 @@ func TestMediaOverConn(t *testing.T) {
 	}
 	if c := ask(MediaMsg{Req: 3, Entry: "a1", File: 1}); c.Error != "not shown" {
 		t.Errorf("a file that is not there: %+v", c)
+	}
+}
+
+// An image an agent looked at comes from its transcript, which grows
+// meanwhile; its file may be gone.
+func TestMediaSeenOverConn(t *testing.T) {
+	t.Parallel()
+	data := make([]byte, mediaChunk+100)
+	rand.New(rand.NewSource(1)).Read(data)
+	line, err := json.Marshal(map[string]any{"type": "user", "uuid": "r1", "toolUseResult": map[string]any{"type": "image"},
+		"message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": []any{
+			map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": data}}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newChatFixture(t)
+	f.write("projects/-x/S1.jsonl", []byte(assistantLine("a1", "I look")+string(line)+"\n"))
+	_, client := startChatConn(t, f)
+	client.writeMsg(t, wReading, ReadingMsg{Pane: "k1", On: true})
+	m := readChat(t, client)
+	if len(m.Entries) != 2 || m.Entries[1].Role != "seen" || m.Entries[1].Media.Files[0].Size != int64(len(data)) {
+		t.Fatalf("%+v", m.Entries)
+	}
+	var got []byte
+	ver := ""
+	for len(got) < len(data) {
+		client.writeMsg(t, wMedia, MediaMsg{Req: 1, Entry: "r1", Offset: int64(len(got))})
+		var c MediaChunkMsg
+		if err := json.Unmarshal(readUntil(t, client, wMediaChunk, wError), &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Error != "" || len(c.Data) == 0 || (ver != "" && c.Ver != ver) {
+			t.Fatalf("%q, version %q then %q", c.Error, ver, c.Ver)
+		}
+		ver = c.Ver
+		got = append(got, c.Data...)
+		f.append("S1", assistantLine("more", "still at it"))
+	}
+	if !bytes.Equal(got, data) {
+		t.Error("another content")
 	}
 }

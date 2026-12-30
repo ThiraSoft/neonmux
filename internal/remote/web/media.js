@@ -219,19 +219,49 @@ export class MediaView {
     return node;
   }
 
+  // strip is the node of the images an agent looked at: one line of thumbnails
+  // that scrolls sideways and stays at its last one. Those already there keep
+  // their tile.
+  strip(b) {
+    let had = this.nodes.get(b.id);
+    if (!had) {
+      const node = el('div', 'msg media seen');
+      node.setAttribute('role', 'group');
+      node.setAttribute('aria-label', tr('Images the agent looked at'));
+      had = { node, tiles: [], byKey: new Map() };
+      this.nodes.set(b.id, had);
+    }
+    const { node } = had;
+    const atEnd = !node.isConnected || node.scrollLeft + node.clientWidth >= node.scrollWidth - 8;
+    const byKey = new Map();
+    for (const { entry, file, f } of b.images) {
+      const key = `${entry}/${file}`;
+      byKey.set(key, had.byKey.get(key) || (f.gone ? this.goneTile(f) : this.imageTile(entry, file, f, true)));
+    }
+    const added = [...byKey.keys()].some(k => !had.byKey.has(k));
+    for (const [key, t] of had.byKey) if (!byKey.has(key)) this.drop(t);
+    had.byKey = byKey;
+    had.tiles = [...byKey.values()];
+    placeBlocks(node, had.tiles);
+    if (added && atEnd) requestAnimationFrame(() => { node.scrollLeft = node.scrollWidth; });
+    return node;
+  }
+
   // prune forgets the blocks no longer in the conversation.
   prune(ids) {
     for (const id of [...this.nodes.keys()]) if (!ids.has(id)) this.forget(id);
   }
 
   forget(id) {
-    for (const t of this.nodes.get(id).tiles) {
-      this.near.unobserve(t);
-      if (t.job) t.job.cancel();
-      const m = t.querySelector('audio, video');
-      if (m) m.pause();
-    }
+    for (const t of this.nodes.get(id).tiles) this.drop(t);
     this.nodes.delete(id);
+  }
+
+  drop(t) {
+    this.near.unobserve(t);
+    if (t.job) t.job.cancel();
+    const m = t.querySelector('audio, video');
+    if (m) m.pause();
   }
 
   clear() {
@@ -287,10 +317,12 @@ export class MediaView {
     return el('div', 'media-file gone', icon('file'), el('span', 'media-text', el('b', '', f.name), el('small', '', mediaError('gone'))));
   }
 
-  imageTile(entry, i, f) {
+  // small makes a thumbnail, of the size the page gives it.
+  imageTile(entry, i, f, small = false) {
     const btn = el('button', 'media-img loading');
     btn.setAttribute('aria-label', f.name);
     const shape = (w, h) => {
+      if (small) return;
       btn.style.aspectRatio = `${w} / ${h}`;
       btn.style.width = `min(100%, ${w}px, ${(55 * w / h).toFixed(2)}vh)`;
     };

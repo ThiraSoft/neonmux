@@ -77,28 +77,25 @@ func (c *chatTail) readNew(parse func([]byte, int64) bool) (bool, error) {
 }
 
 // add keeps e as the last entry. The phone shows the end of the conversation:
-// the last Max messages and files, and the last maxTools tool calls among
-// them, so that an agent at work does not push out what was said. An assistant message gets the files it links to.
+// the last Max messages and files, and the last tool calls and images seen
+// among them (see aside). An assistant message gets the files it links to.
 func (c *chatTail) add(e Entry) {
 	if e.Role == "assistant" && e.Media == nil {
 		e.Media = linkedFiles(e.Text)
 	}
 	c.list = append(c.list, e)
-	tools := 0
+	others := 0
 	for _, e := range c.list {
-		if e.Role == "tool" {
-			tools++
+		if aside(e.Role) > 0 {
+			others++
 		}
 	}
-	if len(c.list)-tools > Max {
+	if len(c.list)-others > Max {
 		// The oldest message goes, with the tool calls before it.
-		i := slices.IndexFunc(c.list, func(e Entry) bool { return e.Role != "tool" })
+		i := slices.IndexFunc(c.list, func(e Entry) bool { return aside(e.Role) == 0 })
 		c.list = c.list[i+1:]
 	}
-	if tools > maxTools {
-		if i := slices.IndexFunc(c.list, func(e Entry) bool { return e.Role == "tool" }); i >= 0 {
-			// A new list: the phone's connection may still hold this one.
-			c.list = slices.Concat(c.list[:i], c.list[i+1:])
-		}
+	if n := aside(e.Role); n > 0 {
+		c.bound(e.Role, n)
 	}
 }

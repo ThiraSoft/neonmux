@@ -63,12 +63,13 @@ type claudeLine struct {
 // claudeBlock is one block of a message's content: the text shown, the name
 // of the tool the agent called, or the text of a thinking block.
 type claudeBlock struct {
-	Type     string `json:"type"`
-	Text     string `json:"text"`
-	Name     string `json:"name"`
-	Thinking string `json:"thinking"`
-	ID       string `json:"id"`          // of a tool_use
-	ToolUse  string `json:"tool_use_id"` // of a tool_result
+	Type     string          `json:"type"`
+	Text     string          `json:"text"`
+	Name     string          `json:"name"`
+	Thinking string          `json:"thinking"`
+	ID       string          `json:"id"`          // of a tool_use
+	ToolUse  string          `json:"tool_use_id"` // of a tool_result
+	Input    json.RawMessage `json:"input"`       // of a tool_use
 }
 
 // claudeChat tails the transcript of one Claude Code process. One reader per
@@ -88,6 +89,8 @@ type claudeChat struct {
 	delivered map[string]int
 	// sending maps a SendUserFile call without its result yet to its entry.
 	sending map[string]string
+	// reading maps a call that reads an image to the name of its file.
+	reading map[string]string
 }
 
 // queuedItem is one message in Claude's queue. id is the entry showing it, ""
@@ -122,7 +125,7 @@ func (c *claudeChat) Entries() ([]Entry, bool, error) {
 	if c.path == "" {
 		c.findTranscript()
 	}
-	added, err := c.readNew(func(line []byte, _ int64) bool { return c.parseLine(line) })
+	added, err := c.readNew(c.parseLine)
 	if err != nil {
 		return nil, false, err
 	}
@@ -184,6 +187,7 @@ func (c *claudeChat) start(s claudeSession) {
 	c.queue = nil
 	c.delivered = nil
 	c.sending = nil
+	c.reading = nil
 	c.offset = 0
 	c.bytesRead = 0
 	c.path = ""
@@ -210,7 +214,7 @@ func (c *claudeChat) findTranscript() {
 // whether it did. A line that is not JSON, or of a type the phone does not
 // show, gives nothing: it is skipped, not an error. Claude Code writes
 // whatever it likes in there while it works.
-func (c *claudeChat) parseLine(line []byte) bool {
+func (c *claudeChat) parseLine(line []byte, offset int64) bool {
 	if c.skips(line) {
 		return false
 	}
@@ -271,6 +275,7 @@ func (c *claudeChat) parseLine(line []byte) bool {
 	}
 
 	blockIdx, sent := 0, false
+	var results []string // the calls whose results the line holds
 	for _, b := range content {
 		switch b.Type {
 		case "text":
@@ -297,6 +302,7 @@ func (c *claudeChat) parseLine(line []byte) bool {
 			id := blockID(l.UUID, blockIdx)
 			c.add(Entry{ID: id, Role: "tool", Text: b.Name})
 			blockIdx++
+			c.noteReading(b)
 			if b.Name == sendFileTool && b.ID != "" {
 				if c.sending == nil {
 					c.sending = make(map[string]string)
@@ -304,8 +310,12 @@ func (c *claudeChat) parseLine(line []byte) bool {
 				c.sending[b.ID] = id
 			}
 		case "tool_result":
+			if l.Type != "user" {
+				continue
+			}
 			id, ok := c.sending[b.ToolUse]
-			if !ok || l.Type != "user" {
+			if !ok {
+				results = append(results, b.ToolUse)
 				continue
 			}
 			delete(c.sending, b.ToolUse)
@@ -313,6 +323,9 @@ func (c *claudeChat) parseLine(line []byte) bool {
 		default:
 			// Anything else stays out.
 		}
+	}
+	if len(results) > 0 && c.showSeen(l, results, line, offset) {
+		return true
 	}
 	// Not the length: at Max, an entry in pushes one out.
 	return blockIdx > 0 || sent
@@ -335,7 +348,7 @@ func (c *claudeChat) showSent(id string, result json.RawMessage) bool {
 }
 
 // skips tells, without parsing it, a line that shows nothing: Claude's copies
-// of its requests, and the results of tools other than SendUserFile. They
+// of its requests, and the results of tools other than SendUserFile, but for images. They
 // make most of a transcript. A quote inside a text is escaped, so these
 // marks are only ever the line's own keys.
 func (c *claudeChat) skips(line []byte) bool {
@@ -343,6 +356,9 @@ func (c *claudeChat) skips(line []byte) bool {
 		return true
 	}
 	if !bytes.Contains(line, []byte(`"toolUseResult":`)) {
+		return false
+	}
+	if bytes.Contains(line, imageMark) {
 		return false
 	}
 	for id := range c.sending {
